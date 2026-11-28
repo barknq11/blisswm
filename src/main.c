@@ -1,0 +1,267 @@
+#include <getopt.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <wlr/types/wlr_alpha_modifier_v1.h>
+#include <wlr/types/wlr_data_control_v1.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_export_dmabuf_v1.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_gamma_control_v1.h>
+#include <wlr/types/wlr_linux_dmabuf_v1.h>
+#include <wlr/types/wlr_linux_drm_syncobj_v1.h>
+#include <wlr/types/wlr_presentation_time.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_server_decoration.h>
+#include <wlr/types/wlr_single_pixel_buffer_v1.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/util/log.h>
+
+#include "blisswm.h"
+
+#define HEX(c) {((c) >> 16 & 0xff) / 255.0f, ((c) >> 8 & 0xff) / 255.0f, ((c) & 0xff) / 255.0f, 1.0f}
+
+struct bliss_server server;
+
+/* Gruvbox dark, until the theme file lands */
+const struct bliss_style style = {
+	.border = 2,
+	.gaps_inner = 6,
+	.gaps_outer = 10,
+	.mfact = 0.55f,
+	.nmaster = 1,
+	.focus_follows_mouse = true,
+	.bg = HEX(0x282828),
+	.border_active = HEX(0xd79921),
+	.border_inactive = HEX(0x3c3836),
+};
+
+void spawn(const char *cmd) {
+	pid_t pid = fork();
+	if (pid == 0) {
+		setsid();
+		/* Children should not inherit our signal setup */
+		signal(SIGCHLD, SIG_DFL);
+		signal(SIGPIPE, SIG_DFL);
+		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	} else if (pid < 0) {
+		wlr_log_errno(WLR_ERROR, "fork failed");
+	}
+}
+
+void quit(void) {
+	wl_display_terminate(server.display);
+}
+
+static int handle_signal(int sig, void *data) {
+	quit();
+	return 0;
+}
+
+static void gpu_lost(struct wl_listener *listener, void *data) {
+	/* The GPU was reset (driver crash, NVIDIA suspend quirks...). Recreate the
+	 * renderer instead of dying with the whole session. */
+	struct wlr_renderer *old_renderer = server.renderer;
+	struct wlr_allocator *old_allocator = server.allocator;
+	wlr_log(WLR_ERROR, "GPU reset, recreating renderer");
+
+	server.renderer = wlr_renderer_autocreate(server.backend);
+	if (!server.renderer) {
+		wlr_log(WLR_ERROR, "couldn't recreate renderer");
+		exit(1);
+	}
+	server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
+	if (!server.allocator) {
+		wlr_log(WLR_ERROR, "couldn't recreate allocator");
+		exit(1);
+	}
+
+	wl_list_remove(&server.gpu_lost.link);
+	wl_signal_add(&server.renderer->events.lost, &server.gpu_lost);
+	wlr_compositor_set_renderer(server.compositor, server.renderer);
+
+	struct bliss_output *o;
+	wl_list_for_each(o, &server.outputs, link)
+		wlr_output_init_render(o->wlr_output, server.allocator, server.renderer);
+
+	wlr_allocator_destroy(old_allocator);
+	wlr_renderer_destroy(old_renderer);
+}
+
+static void setup(void) {
+	server.display = wl_display_create();
+	server.event_loop = wl_display_get_event_loop(server.display);
+
+	wl_event_loop_add_signal(server.event_loop, SIGINT, handle_signal, NULL);
+	wl_event_loop_add_signal(server.event_loop, SIGTERM, handle_signal, NULL);
+	/* Reap children automatically */
+	struct sigaction sa = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT | SA_RESTART};
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGCHLD, &sa, NULL);
+	signal(SIGPIPE, SIG_IGN);
+
+	server.backend = wlr_backend_autocreate(server.event_loop, &server.session);
+	if (!server.backend) {
+		wlr_log(WLR_ERROR, "failed to create backend");
+		exit(1);
+	}
+
+	/* Running inside another compositor: use Alt so the host keeps Super */
+	server.nested = getenv("WAYLAND_DISPLAY") || getenv("DISPLAY");
+	server.modkey = server.nested ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
+
+	server.scene = wlr_scene_create();
+	for (int i = 0; i < LAYER_COUNT; i++)
+		server.layers[i] = wlr_scene_tree_create(&server.scene->tree);
+
+	server.renderer = wlr_renderer_autocreate(server.backend);
+	if (!server.renderer) {
+		wlr_log(WLR_ERROR, "failed to create renderer");
+		exit(1);
+	}
+	server.gpu_lost.notify = gpu_lost;
+	wl_signal_add(&server.renderer->events.lost, &server.gpu_lost);
+
+	/* shm + linux-dmabuf. dmabuf is wired into the scene so it can hand
+	 * clients feedback for direct scanout of fullscreen surfaces. */
+	wlr_renderer_init_wl_shm(server.renderer, server.display);
+	if (wlr_renderer_get_texture_formats(server.renderer, WLR_BUFFER_CAP_DMABUF)) {
+		wlr_scene_set_linux_dmabuf_v1(server.scene,
+			wlr_linux_dmabuf_v1_create_with_renderer(server.display, 5, server.renderer));
+	}
+
+	/* Explicit sync: the fix for NVIDIA flicker and stutter */
+	int drm_fd = wlr_renderer_get_drm_fd(server.renderer);
+	if (drm_fd >= 0 && server.renderer->features.timeline &&
+			server.backend->features.timeline) {
+		wlr_linux_drm_syncobj_manager_v1_create(server.display, 1, drm_fd);
+		wlr_log(WLR_INFO, "explicit sync enabled");
+	}
+
+	server.allocator = wlr_allocator_autocreate(server.backend, server.renderer);
+	if (!server.allocator) {
+		wlr_log(WLR_ERROR, "failed to create allocator");
+		exit(1);
+	}
+
+	server.compositor = wlr_compositor_create(server.display, 6, server.renderer);
+	wlr_subcompositor_create(server.display);
+	wlr_data_device_manager_create(server.display);
+	wlr_primary_selection_v1_device_manager_create(server.display);
+	wlr_data_control_manager_v1_create(server.display);
+	wlr_ext_data_control_manager_v1_create(server.display, 1);
+	wlr_export_dmabuf_manager_v1_create(server.display);
+	wlr_screencopy_manager_v1_create(server.display);
+	wlr_viewporter_create(server.display);
+	wlr_single_pixel_buffer_manager_v1_create(server.display);
+	wlr_fractional_scale_manager_v1_create(server.display, 1);
+	wlr_presentation_create(server.display, server.backend, 2);
+	wlr_alpha_modifier_v1_create(server.display);
+	wlr_scene_set_gamma_control_manager_v1(server.scene,
+		wlr_gamma_control_manager_v1_create(server.display));
+
+	server.output_layout = wlr_output_layout_create(server.display);
+	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
+	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
+	wl_list_init(&server.outputs);
+	server.new_output.notify = output_new;
+	wl_signal_add(&server.backend->events.new_output, &server.new_output);
+
+	wl_list_init(&server.toplevels);
+	wl_list_init(&server.focus_stack);
+	server.xdg_shell = wlr_xdg_shell_create(server.display, 6);
+	server.new_xdg_toplevel.notify = xdg_new_toplevel;
+	wl_signal_add(&server.xdg_shell->events.new_toplevel, &server.new_xdg_toplevel);
+	server.new_xdg_popup.notify = xdg_new_popup;
+	wl_signal_add(&server.xdg_shell->events.new_popup, &server.new_xdg_popup);
+
+	/* Ask clients not to draw their own title bars */
+	wlr_server_decoration_manager_set_default_mode(
+		wlr_server_decoration_manager_create(server.display),
+		WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+	struct wlr_xdg_decoration_manager_v1 *deco =
+		wlr_xdg_decoration_manager_v1_create(server.display);
+	server.new_decoration.notify = xdg_new_decoration;
+	wl_signal_add(&deco->events.new_toplevel_decoration, &server.new_decoration);
+
+	cursor_init();
+	seat_init();
+}
+
+static void cleanup(void) {
+	wl_display_destroy_clients(server.display);
+	wlr_xcursor_manager_destroy(server.cursor_mgr);
+	wlr_cursor_destroy(server.cursor);
+	/* Destroying the backend also destroys outputs and inputs */
+	wlr_backend_destroy(server.backend);
+	wlr_scene_node_destroy(&server.scene->tree.node);
+	wlr_allocator_destroy(server.allocator);
+	wlr_renderer_destroy(server.renderer);
+	wl_display_destroy(server.display);
+}
+
+static void usage(const char *argv0) {
+	printf("Usage: %s [-s startup command] [-d]\n", argv0);
+}
+
+int main(int argc, char *argv[]) {
+	const char *startup_cmd = NULL;
+	enum wlr_log_importance log_level = WLR_ERROR;
+	int c;
+	while ((c = getopt(argc, argv, "s:dhv")) != -1) {
+		switch (c) {
+		case 's':
+			startup_cmd = optarg;
+			break;
+		case 'd':
+			log_level = WLR_DEBUG;
+			break;
+		case 'v':
+			puts("blisswm " BLISSWM_VERSION);
+			return 0;
+		default:
+			usage(argv[0]);
+			return c == 'h' ? 0 : 1;
+		}
+	}
+	if (optind < argc) {
+		usage(argv[0]);
+		return 1;
+	}
+	wlr_log_init(log_level, NULL);
+
+	setup();
+
+	const char *socket = wl_display_add_socket_auto(server.display);
+	if (!socket) {
+		wlr_log(WLR_ERROR, "failed to open a Wayland socket");
+		wlr_backend_destroy(server.backend);
+		return 1;
+	}
+	if (!wlr_backend_start(server.backend)) {
+		wlr_log(WLR_ERROR, "failed to start backend");
+		wlr_backend_destroy(server.backend);
+		wl_display_destroy(server.display);
+		return 1;
+	}
+
+	setenv("WAYLAND_DISPLAY", socket, true);
+	setenv("XDG_CURRENT_DESKTOP", "blisswm", true);
+	/* Our children are Wayland clients now; don't let them find the host X */
+	unsetenv("DISPLAY");
+	if (startup_cmd)
+		spawn(startup_cmd);
+
+	wlr_log(WLR_INFO, "blisswm running on WAYLAND_DISPLAY=%s%s", socket,
+		server.nested ? " (nested, mod = Alt)" : "");
+	wl_display_run(server.display);
+
+	cleanup();
+	return 0;
+}

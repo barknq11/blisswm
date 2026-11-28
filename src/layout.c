@@ -1,0 +1,194 @@
+#include "blisswm.h"
+
+bool toplevel_visible(struct bliss_toplevel *t) {
+	return t->mapped && t->output && t->workspace == t->output->workspace;
+}
+
+static int toplevel_border(struct bliss_toplevel *t) {
+	return t->fullscreen ? 0 : style.border;
+}
+
+/* Place the client surface inside the borders and crop anything it draws
+ * outside its window geometry (CSD shadows) */
+void toplevel_update_surface(struct bliss_toplevel *t) {
+	int bw = toplevel_border(t);
+	struct wlr_box *g = &t->xdg->base->geometry;
+	wlr_scene_node_set_position(&t->surface->node, bw - g->x, bw - g->y);
+	struct wlr_box clip = {
+		.x = g->x,
+		.y = g->y,
+		.width = t->geom.width - 2 * bw,
+		.height = t->geom.height - 2 * bw,
+	};
+	wlr_scene_subsurface_tree_set_clip(&t->surface->node, &clip);
+}
+
+void toplevel_resize(struct bliss_toplevel *t, struct wlr_box box) {
+	int bw = toplevel_border(t);
+	if (box.width < 2 * bw + 1)
+		box.width = 2 * bw + 1;
+	if (box.height < 2 * bw + 1)
+		box.height = 2 * bw + 1;
+	t->geom = box;
+
+	wlr_scene_node_set_position(&t->scene->node, box.x, box.y);
+	wlr_scene_rect_set_size(t->border[0], box.width, bw);
+	wlr_scene_rect_set_size(t->border[1], box.width, bw);
+	wlr_scene_rect_set_size(t->border[2], bw, box.height - 2 * bw);
+	wlr_scene_rect_set_size(t->border[3], bw, box.height - 2 * bw);
+	wlr_scene_node_set_position(&t->border[0]->node, 0, 0);
+	wlr_scene_node_set_position(&t->border[1]->node, 0, box.height - bw);
+	wlr_scene_node_set_position(&t->border[2]->node, 0, bw);
+	wlr_scene_node_set_position(&t->border[3]->node, box.width - bw, bw);
+
+	toplevel_update_surface(t);
+	wlr_xdg_toplevel_set_size(t->xdg, box.width - 2 * bw, box.height - 2 * bw);
+}
+
+static void toplevel_reparent(struct bliss_toplevel *t) {
+	enum layer layer = t->fullscreen ? LAYER_FULLSCREEN :
+		t->floating ? LAYER_FLOAT : LAYER_TILE;
+	wlr_scene_node_reparent(&t->scene->node, server.layers[layer]);
+}
+
+void toplevel_set_floating(struct bliss_toplevel *t, bool floating) {
+	if (t->fullscreen)
+		return;
+	t->floating = floating;
+	toplevel_reparent(t);
+	arrange(t->output);
+}
+
+void toplevel_set_fullscreen(struct bliss_toplevel *t, bool fullscreen) {
+	t->fullscreen = fullscreen;
+	wlr_xdg_toplevel_set_fullscreen(t->xdg, fullscreen);
+	for (int i = 0; i < 4; i++)
+		wlr_scene_node_set_enabled(&t->border[i]->node, !fullscreen);
+	toplevel_reparent(t);
+	arrange(t->output);
+}
+
+/* dwm's master/stack: nmaster windows share the left column, the rest
+ * stack on the right */
+static void tile(struct bliss_output *o) {
+	int n = 0;
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link)
+		if (toplevel_visible(t) && t->output == o && !t->floating && !t->fullscreen)
+			n++;
+	if (n == 0)
+		return;
+
+	int go = style.gaps_outer, gi = style.gaps_inner;
+	struct wlr_box area = {
+		.x = o->usable.x + go,
+		.y = o->usable.y + go,
+		.width = o->usable.width - 2 * go,
+		.height = o->usable.height - 2 * go,
+	};
+
+	int nmaster = o->nmaster < n ? o->nmaster : n;
+	int mw = area.width;
+	if (n > nmaster)
+		mw = nmaster > 0 ? (int)((area.width - gi) * o->mfact) : 0;
+	int sx = mw > 0 ? area.x + mw + gi : area.x;
+	int sw = mw > 0 ? area.width - mw - gi : area.width;
+
+	int i = 0, my = area.y, ty = area.y;
+	wl_list_for_each(t, &server.toplevels, link) {
+		if (!toplevel_visible(t) || t->output != o || t->floating || t->fullscreen)
+			continue;
+		if (i < nmaster) {
+			int left = nmaster - i;
+			int h = (area.height - (my - area.y) - gi * (left - 1)) / left;
+			toplevel_resize(t, (struct wlr_box){area.x, my, mw, h});
+			my += h + gi;
+		} else {
+			int left = n - i;
+			int h = (area.height - (ty - area.y) - gi * (left - 1)) / left;
+			toplevel_resize(t, (struct wlr_box){sx, ty, sw, h});
+			ty += h + gi;
+		}
+		i++;
+	}
+}
+
+void arrange(struct bliss_output *o) {
+	if (!o)
+		return;
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link) {
+		if (t->output != o)
+			continue;
+		bool visible = toplevel_visible(t);
+		wlr_scene_node_set_enabled(&t->scene->node, visible);
+		if (!visible)
+			continue;
+		if (t->fullscreen)
+			toplevel_resize(t, o->box);
+		else if (t->floating)
+			toplevel_resize(t, t->float_geom);
+	}
+	tile(o);
+	pointer_refocus();
+}
+
+void arrange_all(void) {
+	struct bliss_output *o;
+	wl_list_for_each(o, &server.outputs, link)
+		arrange(o);
+}
+
+struct bliss_toplevel *focused_toplevel(void) {
+	struct wlr_surface *surface = server.seat->keyboard_state.focused_surface;
+	if (!surface)
+		return NULL;
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link)
+		if (t->xdg->base->surface == surface)
+			return t;
+	return NULL;
+}
+
+/* Most recently focused visible window on an output */
+struct bliss_toplevel *focus_top(struct bliss_output *o) {
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.focus_stack, focus_link)
+		if (toplevel_visible(t) && t->output == o)
+			return t;
+	return NULL;
+}
+
+void focus(struct bliss_toplevel *t) {
+	struct wlr_seat *seat = server.seat;
+	struct bliss_toplevel *prev = focused_toplevel();
+
+	if (t && !toplevel_visible(t))
+		return;
+
+	if (prev && prev != t) {
+		wlr_xdg_toplevel_set_activated(prev->xdg, false);
+		for (int i = 0; i < 4; i++)
+			wlr_scene_rect_set_color(prev->border[i], style.border_inactive);
+	}
+	if (!t) {
+		wlr_seat_keyboard_notify_clear_focus(seat);
+		return;
+	}
+
+	wl_list_remove(&t->focus_link);
+	wl_list_insert(&server.focus_stack, &t->focus_link);
+	wlr_scene_node_raise_to_top(&t->scene->node);
+	for (int i = 0; i < 4; i++)
+		wlr_scene_rect_set_color(t->border[i], style.border_active);
+
+	if (prev == t)
+		return;
+	wlr_xdg_toplevel_set_activated(t->xdg, true);
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
+	if (kb)
+		wlr_seat_keyboard_notify_enter(seat, t->xdg->base->surface,
+			kb->keycodes, kb->num_keycodes, &kb->modifiers);
+	else
+		wlr_seat_keyboard_notify_enter(seat, t->xdg->base->surface, NULL, 0, NULL);
+}

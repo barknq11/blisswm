@@ -1,0 +1,407 @@
+#include <stdlib.h>
+#include <time.h>
+#include <wlr/backend/session.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/util/edges.h>
+#include <wlr/util/log.h>
+
+#include "blisswm.h"
+
+static uint32_t now_msec(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* ---- keyboard ---- */
+
+static void keyboard_modifiers(struct wl_listener *listener, void *data) {
+	struct bliss_keyboard *kb = wl_container_of(listener, kb, modifiers);
+	wlr_seat_set_keyboard(server.seat, kb->wlr_keyboard);
+	wlr_seat_keyboard_notify_modifiers(server.seat, &kb->wlr_keyboard->modifiers);
+}
+
+static bool handle_vt_switch(xkb_keysym_t sym) {
+	if (sym < XKB_KEY_XF86Switch_VT_1 || sym > XKB_KEY_XF86Switch_VT_12)
+		return false;
+	if (server.session)
+		wlr_session_change_vt(server.session, sym - XKB_KEY_XF86Switch_VT_1 + 1);
+	return true;
+}
+
+static void keyboard_key(struct wl_listener *listener, void *data) {
+	struct bliss_keyboard *kb = wl_container_of(listener, kb, key);
+	struct wlr_keyboard_key_event *event = data;
+	uint32_t keycode = event->keycode + 8;
+	bool handled = false;
+
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
+		struct xkb_state *state = kb->wlr_keyboard->xkb_state;
+		const xkb_keysym_t *syms;
+
+		/* Translated syms catch VT switching (Ctrl+Alt+Fn) */
+		int nsyms = xkb_state_key_get_syms(state, keycode, &syms);
+		for (int i = 0; i < nsyms && !handled; i++)
+			handled = handle_vt_switch(syms[i]);
+
+		/* Binds match the unshifted key, so "Mod+Shift+1" means 1, not '!' */
+		xkb_layout_index_t layout = xkb_state_key_get_layout(state, keycode);
+		nsyms = xkb_keymap_key_get_syms_by_level(kb->wlr_keyboard->keymap,
+			keycode, layout, 0, &syms);
+		for (int i = 0; i < nsyms && !handled; i++)
+			handled = handle_keybinding(mods, syms[i]);
+	}
+
+	if (!handled) {
+		wlr_seat_set_keyboard(server.seat, kb->wlr_keyboard);
+		wlr_seat_keyboard_notify_key(server.seat, event->time_msec,
+			event->keycode, event->state);
+	}
+}
+
+static void keyboard_destroy(struct wl_listener *listener, void *data) {
+	struct bliss_keyboard *kb = wl_container_of(listener, kb, destroy);
+	wl_list_remove(&kb->modifiers.link);
+	wl_list_remove(&kb->key.link);
+	wl_list_remove(&kb->destroy.link);
+	wl_list_remove(&kb->link);
+	free(kb);
+}
+
+static void new_keyboard(struct wlr_input_device *device) {
+	struct wlr_keyboard *wlr_keyboard = wlr_keyboard_from_input_device(device);
+	struct bliss_keyboard *kb = calloc(1, sizeof(*kb));
+	if (!kb)
+		return;
+	kb->wlr_keyboard = wlr_keyboard;
+
+	/* NULL names: layout comes from XKB_DEFAULT_LAYOUT and friends */
+	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, NULL,
+		XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (keymap) {
+		wlr_keyboard_set_keymap(wlr_keyboard, keymap);
+		xkb_keymap_unref(keymap);
+	}
+	xkb_context_unref(ctx);
+	wlr_keyboard_set_repeat_info(wlr_keyboard, 35, 250);
+
+	kb->modifiers.notify = keyboard_modifiers;
+	wl_signal_add(&wlr_keyboard->events.modifiers, &kb->modifiers);
+	kb->key.notify = keyboard_key;
+	wl_signal_add(&wlr_keyboard->events.key, &kb->key);
+	kb->destroy.notify = keyboard_destroy;
+	wl_signal_add(&device->events.destroy, &kb->destroy);
+
+	wlr_seat_set_keyboard(server.seat, wlr_keyboard);
+	wl_list_insert(&server.keyboards, &kb->link);
+}
+
+void input_new(struct wl_listener *listener, void *data) {
+	struct wlr_input_device *device = data;
+	switch (device->type) {
+	case WLR_INPUT_DEVICE_KEYBOARD:
+		new_keyboard(device);
+		break;
+	case WLR_INPUT_DEVICE_POINTER:
+		wlr_cursor_attach_input_device(server.cursor, device);
+		break;
+	default:
+		break;
+	}
+	uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+	if (!wl_list_empty(&server.keyboards))
+		caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+	wlr_seat_set_capabilities(server.seat, caps);
+}
+
+/* ---- pointer ---- */
+
+struct bliss_toplevel *toplevel_at(double lx, double ly,
+		struct wlr_surface **surface, double *sx, double *sy) {
+	*surface = NULL;
+	struct wlr_scene_node *node = wlr_scene_node_at(&server.scene->tree.node,
+		lx, ly, sx, sy);
+	if (!node)
+		return NULL;
+	if (node->type == WLR_SCENE_NODE_BUFFER) {
+		struct wlr_scene_surface *ss =
+			wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
+		if (ss)
+			*surface = ss->surface;
+	}
+	/* Borders and surfaces both resolve to their window */
+	return toplevel_from_node(node);
+}
+
+static void set_default_cursor(void) {
+	wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
+}
+
+/* Give pointer focus to whatever is under the cursor, without moving
+ * keyboard focus. Used after layouts change under a still cursor. */
+void pointer_refocus(void) {
+	if (server.cursor_mode != CURSOR_PASSTHROUGH)
+		return;
+	double sx, sy;
+	struct wlr_surface *surface;
+	toplevel_at(server.cursor->x, server.cursor->y, &surface, &sx, &sy);
+	if (surface) {
+		wlr_seat_pointer_notify_enter(server.seat, surface, sx, sy);
+		wlr_seat_pointer_notify_motion(server.seat, now_msec(), sx, sy);
+	} else {
+		wlr_seat_pointer_clear_focus(server.seat);
+		set_default_cursor();
+	}
+}
+
+void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t edges) {
+	if (t->fullscreen)
+		return;
+	if (!t->floating) {
+		/* Grabbing a tiled window pops it out where it is */
+		t->float_geom = t->geom;
+		toplevel_set_floating(t, true);
+	}
+	focus(t);
+	server.grabbed = t;
+	server.cursor_mode = mode;
+	server.grab_box = t->geom;
+
+	if (mode == CURSOR_MOVE) {
+		server.grab_x = server.cursor->x - t->geom.x;
+		server.grab_y = server.cursor->y - t->geom.y;
+		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "grabbing");
+	} else {
+		double ex = t->geom.x + ((edges & WLR_EDGE_RIGHT) ? t->geom.width : 0);
+		double ey = t->geom.y + ((edges & WLR_EDGE_BOTTOM) ? t->geom.height : 0);
+		server.grab_x = server.cursor->x - ex;
+		server.grab_y = server.cursor->y - ey;
+		server.resize_edges = edges;
+		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr,
+			wlr_xcursor_get_resize_name(edges));
+	}
+	wlr_seat_pointer_clear_focus(server.seat);
+}
+
+static void end_interactive(void) {
+	server.cursor_mode = CURSOR_PASSTHROUGH;
+	server.grabbed = NULL;
+	set_default_cursor();
+	pointer_refocus();
+}
+
+static void process_move(void) {
+	struct bliss_toplevel *t = server.grabbed;
+	t->geom.x = t->float_geom.x = server.cursor->x - server.grab_x;
+	t->geom.y = t->float_geom.y = server.cursor->y - server.grab_y;
+	/* Only the position changes, so skip the configure round trip */
+	wlr_scene_node_set_position(&t->scene->node, t->geom.x, t->geom.y);
+
+	struct bliss_output *o = output_at(server.cursor->x, server.cursor->y);
+	if (o && o != t->output) {
+		t->output = o;
+		t->workspace = o->workspace;
+	}
+}
+
+static void process_resize(void) {
+	struct bliss_toplevel *t = server.grabbed;
+	struct wlr_box *g = &server.grab_box;
+	double bx = server.cursor->x - server.grab_x;
+	double by = server.cursor->y - server.grab_y;
+	int left = g->x, right = g->x + g->width;
+	int top = g->y, bottom = g->y + g->height;
+	int min = 2 * style.border + 20;
+
+	if (server.resize_edges & WLR_EDGE_TOP)
+		top = by < bottom - min ? by : bottom - min;
+	else if (server.resize_edges & WLR_EDGE_BOTTOM)
+		bottom = by > top + min ? by : top + min;
+	if (server.resize_edges & WLR_EDGE_LEFT)
+		left = bx < right - min ? bx : right - min;
+	else if (server.resize_edges & WLR_EDGE_RIGHT)
+		right = bx > left + min ? bx : left + min;
+
+	t->float_geom = (struct wlr_box){left, top, right - left, bottom - top};
+	toplevel_resize(t, t->float_geom);
+}
+
+static void process_motion(uint32_t time, bool real_motion) {
+	if (server.cursor_mode == CURSOR_MOVE) {
+		process_move();
+		return;
+	} else if (server.cursor_mode == CURSOR_RESIZE) {
+		process_resize();
+		return;
+	}
+
+	double sx, sy;
+	struct wlr_surface *surface;
+	struct bliss_toplevel *t = toplevel_at(server.cursor->x, server.cursor->y,
+		&surface, &sx, &sy);
+
+	if (real_motion && style.focus_follows_mouse && t && t != focused_toplevel())
+		focus(t);
+
+	if (surface) {
+		wlr_seat_pointer_notify_enter(server.seat, surface, sx, sy);
+		wlr_seat_pointer_notify_motion(server.seat, time, sx, sy);
+	} else {
+		wlr_seat_pointer_clear_focus(server.seat);
+		set_default_cursor();
+	}
+}
+
+static void cursor_motion(struct wl_listener *listener, void *data) {
+	struct wlr_pointer_motion_event *event = data;
+	wlr_cursor_move(server.cursor, &event->pointer->base, event->delta_x, event->delta_y);
+	process_motion(event->time_msec, true);
+}
+
+static void cursor_motion_absolute(struct wl_listener *listener, void *data) {
+	struct wlr_pointer_motion_absolute_event *event = data;
+	wlr_cursor_warp_absolute(server.cursor, &event->pointer->base, event->x, event->y);
+	process_motion(event->time_msec, true);
+}
+
+static void cursor_button(struct wl_listener *listener, void *data) {
+	struct wlr_pointer_button_event *event = data;
+
+	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+		if (server.cursor_mode != CURSOR_PASSTHROUGH) {
+			end_interactive();
+			return;
+		}
+		wlr_seat_pointer_notify_button(server.seat, event->time_msec,
+			event->button, event->state);
+		return;
+	}
+
+	double sx, sy;
+	struct wlr_surface *surface;
+	struct bliss_toplevel *t = toplevel_at(server.cursor->x, server.cursor->y,
+		&surface, &sx, &sy);
+	if (t)
+		focus(t);
+
+	/* Mod + left drag moves, Mod + right drag resizes */
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server.seat);
+	uint32_t mods = kb ? wlr_keyboard_get_modifiers(kb) : 0;
+	if (t && (mods & server.modkey)) {
+		if (event->button == 0x110) { /* BTN_LEFT */
+			begin_interactive(t, CURSOR_MOVE, 0);
+			return;
+		} else if (event->button == 0x111) { /* BTN_RIGHT */
+			begin_interactive(t, CURSOR_RESIZE, WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT);
+			return;
+		}
+	}
+
+	wlr_seat_pointer_notify_button(server.seat, event->time_msec,
+		event->button, event->state);
+}
+
+static void cursor_axis(struct wl_listener *listener, void *data) {
+	struct wlr_pointer_axis_event *event = data;
+	wlr_seat_pointer_notify_axis(server.seat, event->time_msec, event->orientation,
+		event->delta, event->delta_discrete, event->source, event->relative_direction);
+}
+
+static void cursor_frame(struct wl_listener *listener, void *data) {
+	wlr_seat_pointer_notify_frame(server.seat);
+}
+
+void cursor_init(void) {
+	server.cursor = wlr_cursor_create();
+	wlr_cursor_attach_output_layout(server.cursor, server.output_layout);
+
+	const char *theme = getenv("XCURSOR_THEME");
+	const char *size_env = getenv("XCURSOR_SIZE");
+	int size = size_env ? atoi(size_env) : 24;
+	server.cursor_mgr = wlr_xcursor_manager_create(theme, size > 0 ? size : 24);
+
+	server.cursor_mode = CURSOR_PASSTHROUGH;
+	server.cursor_motion.notify = cursor_motion;
+	wl_signal_add(&server.cursor->events.motion, &server.cursor_motion);
+	server.cursor_motion_absolute.notify = cursor_motion_absolute;
+	wl_signal_add(&server.cursor->events.motion_absolute, &server.cursor_motion_absolute);
+	server.cursor_button.notify = cursor_button;
+	wl_signal_add(&server.cursor->events.button, &server.cursor_button);
+	server.cursor_axis.notify = cursor_axis;
+	wl_signal_add(&server.cursor->events.axis, &server.cursor_axis);
+	server.cursor_frame.notify = cursor_frame;
+	wl_signal_add(&server.cursor->events.frame, &server.cursor_frame);
+}
+
+/* ---- seat ---- */
+
+static void request_cursor(struct wl_listener *listener, void *data) {
+	struct wlr_seat_pointer_request_set_cursor_event *event = data;
+	if (server.cursor_mode == CURSOR_PASSTHROUGH &&
+			event->seat_client == server.seat->pointer_state.focused_client)
+		wlr_cursor_set_surface(server.cursor, event->surface,
+			event->hotspot_x, event->hotspot_y);
+}
+
+static void request_cursor_shape(struct wl_listener *listener, void *data) {
+	struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
+	if (server.cursor_mode == CURSOR_PASSTHROUGH &&
+			event->seat_client == server.seat->pointer_state.focused_client)
+		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr,
+			wlr_cursor_shape_v1_name(event->shape));
+}
+
+static void pointer_focus_change(struct wl_listener *listener, void *data) {
+	struct wlr_seat_pointer_focus_change_event *event = data;
+	if (!event->new_surface && server.cursor_mode == CURSOR_PASSTHROUGH)
+		set_default_cursor();
+}
+
+static void request_set_selection(struct wl_listener *listener, void *data) {
+	struct wlr_seat_request_set_selection_event *event = data;
+	wlr_seat_set_selection(server.seat, event->source, event->serial);
+}
+
+static void request_set_primary_selection(struct wl_listener *listener, void *data) {
+	struct wlr_seat_request_set_primary_selection_event *event = data;
+	wlr_seat_set_primary_selection(server.seat, event->source, event->serial);
+}
+
+static void request_start_drag(struct wl_listener *listener, void *data) {
+	struct wlr_seat_request_start_drag_event *event = data;
+	if (wlr_seat_validate_pointer_grab_serial(server.seat, event->origin, event->serial))
+		wlr_seat_start_pointer_drag(server.seat, event->drag, event->serial);
+	else
+		wlr_data_source_destroy(event->drag->source);
+}
+
+void seat_init(void) {
+	wl_list_init(&server.keyboards);
+	server.new_input.notify = input_new;
+	wl_signal_add(&server.backend->events.new_input, &server.new_input);
+
+	server.seat = wlr_seat_create(server.display, "seat0");
+	server.request_cursor.notify = request_cursor;
+	wl_signal_add(&server.seat->events.request_set_cursor, &server.request_cursor);
+	server.pointer_focus_change.notify = pointer_focus_change;
+	wl_signal_add(&server.seat->pointer_state.events.focus_change,
+		&server.pointer_focus_change);
+	server.request_set_selection.notify = request_set_selection;
+	wl_signal_add(&server.seat->events.request_set_selection, &server.request_set_selection);
+	server.request_set_primary_selection.notify = request_set_primary_selection;
+	wl_signal_add(&server.seat->events.request_set_primary_selection,
+		&server.request_set_primary_selection);
+	server.request_start_drag.notify = request_start_drag;
+	wl_signal_add(&server.seat->events.request_start_drag, &server.request_start_drag);
+
+	struct wlr_cursor_shape_manager_v1 *shape_mgr =
+		wlr_cursor_shape_manager_v1_create(server.display, 1);
+	server.request_cursor_shape.notify = request_cursor_shape;
+	wl_signal_add(&shape_mgr->events.request_set_shape, &server.request_cursor_shape);
+}

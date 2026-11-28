@@ -1,0 +1,137 @@
+#include <stdlib.h>
+#include <time.h>
+#include <wlr/util/log.h>
+
+#include "blisswm.h"
+
+static void output_update_geometry(struct bliss_output *o) {
+	wlr_output_layout_get_box(server.output_layout, o->wlr_output, &o->box);
+	o->usable = o->box;
+	wlr_scene_node_set_position(&o->background->node, o->box.x, o->box.y);
+	wlr_scene_rect_set_size(o->background, o->box.width, o->box.height);
+	arrange(o);
+}
+
+static void output_frame(struct wl_listener *listener, void *data) {
+	struct bliss_output *o = wl_container_of(listener, o, frame);
+
+	/* The scene only renders when something is damaged, so an idle desktop
+	 * costs nothing here */
+	wlr_scene_output_commit(o->scene_output, NULL);
+
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	wlr_scene_output_send_frame_done(o->scene_output, &now);
+}
+
+static void output_request_state(struct wl_listener *listener, void *data) {
+	/* The nested backends ask for this when the host window is resized */
+	struct bliss_output *o = wl_container_of(listener, o, request_state);
+	const struct wlr_output_event_request_state *event = data;
+	wlr_output_commit_state(o->wlr_output, event->state);
+	output_update_geometry(o);
+}
+
+static void output_destroy(struct wl_listener *listener, void *data) {
+	struct bliss_output *o = wl_container_of(listener, o, destroy);
+
+	wl_list_remove(&o->frame.link);
+	wl_list_remove(&o->request_state.link);
+	wl_list_remove(&o->destroy.link);
+	wl_list_remove(&o->link);
+	wlr_scene_node_destroy(&o->background->node);
+
+	/* Hand orphaned windows to whatever output is left */
+	struct bliss_output *fallback = wl_list_empty(&server.outputs) ? NULL :
+		wl_container_of(server.outputs.next, fallback, link);
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link) {
+		if (t->output == o) {
+			t->output = fallback;
+			if (fallback)
+				t->workspace = fallback->workspace;
+		}
+	}
+	free(o);
+	arrange_all();
+	focus(focus_top(output_focused()));
+}
+
+/* The preferred mode is often 60Hz even on faster panels, so take the
+ * highest refresh rate available at the preferred resolution */
+static struct wlr_output_mode *best_mode(struct wlr_output *wlr_output) {
+	struct wlr_output_mode *preferred = wlr_output_preferred_mode(wlr_output);
+	if (!preferred)
+		return NULL;
+	struct wlr_output_mode *mode, *best = preferred;
+	wl_list_for_each(mode, &wlr_output->modes, link) {
+		if (mode->width == preferred->width && mode->height == preferred->height &&
+				mode->refresh > best->refresh)
+			best = mode;
+	}
+	return best;
+}
+
+void output_new(struct wl_listener *listener, void *data) {
+	struct wlr_output *wlr_output = data;
+
+	if (!wlr_output_init_render(wlr_output, server.allocator, server.renderer)) {
+		wlr_log(WLR_ERROR, "failed to init rendering on %s", wlr_output->name);
+		return;
+	}
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, true);
+	struct wlr_output_mode *mode = best_mode(wlr_output);
+	if (mode)
+		wlr_output_state_set_mode(&state, mode);
+	if (!wlr_output_commit_state(wlr_output, &state) && mode) {
+		/* Fall back to whatever the preferred mode is */
+		wlr_output_state_set_mode(&state, wlr_output_preferred_mode(wlr_output));
+		wlr_output_commit_state(wlr_output, &state);
+	}
+	wlr_output_state_finish(&state);
+
+	struct bliss_output *o = calloc(1, sizeof(*o));
+	if (!o)
+		return;
+	o->wlr_output = wlr_output;
+	o->workspace = 0;
+	o->mfact = style.mfact;
+	o->nmaster = style.nmaster;
+	wlr_output->data = o;
+
+	o->frame.notify = output_frame;
+	wl_signal_add(&wlr_output->events.frame, &o->frame);
+	o->request_state.notify = output_request_state;
+	wl_signal_add(&wlr_output->events.request_state, &o->request_state);
+	o->destroy.notify = output_destroy;
+	wl_signal_add(&wlr_output->events.destroy, &o->destroy);
+	wl_list_insert(server.outputs.prev, &o->link);
+
+	o->background = wlr_scene_rect_create(server.layers[LAYER_BG], 0, 0, style.bg);
+
+	struct wlr_output_layout_output *l_output =
+		wlr_output_layout_add_auto(server.output_layout, wlr_output);
+	o->scene_output = wlr_scene_output_create(server.scene, wlr_output);
+	wlr_scene_output_layout_add_output(server.scene_layout, l_output, o->scene_output);
+
+	wlr_log(WLR_INFO, "output %s: %dx%d@%.2fHz", wlr_output->name,
+		wlr_output->width, wlr_output->height, wlr_output->refresh / 1000.0);
+	output_update_geometry(o);
+}
+
+struct bliss_output *output_at(double lx, double ly) {
+	struct wlr_output *wlr_output = wlr_output_layout_output_at(server.output_layout, lx, ly);
+	return wlr_output ? wlr_output->data : NULL;
+}
+
+/* The output under the cursor is the one keybinds act on */
+struct bliss_output *output_focused(void) {
+	struct bliss_output *o = output_at(server.cursor->x, server.cursor->y);
+	if (o)
+		return o;
+	return wl_list_empty(&server.outputs) ? NULL :
+		wl_container_of(server.outputs.next, o, link);
+}

@@ -1,0 +1,257 @@
+#include <stdlib.h>
+#include <wlr/util/log.h>
+
+#include "blisswm.h"
+
+static bool is_layer(struct wlr_scene_tree *tree) {
+	for (int i = 0; i < LAYER_COUNT; i++)
+		if (tree == server.layers[i])
+			return true;
+	return false;
+}
+
+/* Walk up from any node in a window's subtree to its bliss_toplevel. The
+ * container tree sitting directly in a layer carries the pointer. */
+struct bliss_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
+	struct wlr_scene_tree *tree = node->type == WLR_SCENE_NODE_TREE ?
+		wlr_scene_tree_from_node(node) : node->parent;
+	while (tree && tree->node.parent && !is_layer(tree->node.parent))
+		tree = tree->node.parent;
+	if (!tree || !tree->node.parent)
+		return NULL;
+	return tree->node.data;
+}
+
+static bool wants_floating(struct bliss_toplevel *t) {
+	struct wlr_xdg_toplevel_state *s = &t->xdg->current;
+	if (t->xdg->parent)
+		return true;
+	/* Fixed-size windows (dialogs, splash screens) don't tile well */
+	return s->min_width > 0 && s->min_height > 0 &&
+		s->min_width == s->max_width && s->min_height == s->max_height;
+}
+
+static void set_decoration_mode(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, set_decoration_mode);
+	if (t->xdg->base->initialized)
+		wlr_xdg_toplevel_decoration_v1_set_mode(t->decoration,
+			WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
+static void destroy_decoration(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, destroy_decoration);
+	wl_list_remove(&t->set_decoration_mode.link);
+	wl_list_remove(&t->destroy_decoration.link);
+	t->decoration = NULL;
+}
+
+void xdg_new_decoration(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_toplevel_decoration_v1 *deco = data;
+	struct wlr_scene_tree *surface_tree = deco->toplevel->base->data;
+	struct bliss_toplevel *t = toplevel_from_node(&surface_tree->node);
+	if (!t)
+		return;
+	t->decoration = deco;
+	t->set_decoration_mode.notify = set_decoration_mode;
+	wl_signal_add(&deco->events.request_mode, &t->set_decoration_mode);
+	t->destroy_decoration.notify = destroy_decoration;
+	wl_signal_add(&deco->events.destroy, &t->destroy_decoration);
+	set_decoration_mode(&t->set_decoration_mode, deco);
+}
+
+static void toplevel_commit(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, commit);
+
+	if (t->xdg->base->initial_commit) {
+		wlr_xdg_toplevel_set_wm_capabilities(t->xdg,
+			WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
+		if (t->decoration)
+			set_decoration_mode(&t->set_decoration_mode, t->decoration);
+		/* Tiled edges tell CSD clients to drop rounded corners and shadows,
+		 * which is exactly the square look we want everywhere */
+		wlr_xdg_toplevel_set_tiled(t->xdg, WLR_EDGE_TOP | WLR_EDGE_BOTTOM |
+			WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
+		wlr_xdg_toplevel_set_size(t->xdg, 0, 0);
+	} else if (t->mapped) {
+		/* Window geometry can move with every commit (CSD shadows) */
+		toplevel_update_surface(t);
+	}
+}
+
+static void toplevel_map(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, map);
+	struct bliss_output *o = output_focused();
+
+	t->mapped = true;
+	t->output = o;
+	t->workspace = o ? o->workspace : 0;
+	/* New windows take the master slot, like dwm */
+	wl_list_insert(&server.toplevels, &t->link);
+	wl_list_insert(&server.focus_stack, &t->focus_link);
+	wlr_scene_node_set_enabled(&t->scene->node, true);
+
+	/* Floating windows open centred at the size they asked for */
+	struct wlr_box *g = &t->xdg->base->geometry;
+	int bw = style.border;
+	t->float_geom = (struct wlr_box){
+		.width = g->width + 2 * bw,
+		.height = g->height + 2 * bw,
+	};
+	if (o) {
+		t->float_geom.x = o->usable.x + (o->usable.width - t->float_geom.width) / 2;
+		t->float_geom.y = o->usable.y + (o->usable.height - t->float_geom.height) / 2;
+	}
+
+	if (wants_floating(t))
+		toplevel_set_floating(t, true);
+	if (t->xdg->requested.fullscreen)
+		toplevel_set_fullscreen(t, true);
+
+	arrange(o);
+	focus(t);
+}
+
+static void toplevel_unmap(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, unmap);
+	bool was_focused = focused_toplevel() == t;
+
+	if (server.grabbed == t) {
+		server.cursor_mode = CURSOR_PASSTHROUGH;
+		server.grabbed = NULL;
+	}
+	t->mapped = false;
+	wl_list_remove(&t->link);
+	wl_list_remove(&t->focus_link);
+	wlr_scene_node_set_enabled(&t->scene->node, false);
+
+	arrange(t->output);
+	if (was_focused)
+		focus(focus_top(t->output));
+	pointer_refocus();
+}
+
+static void toplevel_destroy(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, destroy);
+
+	wl_list_remove(&t->map.link);
+	wl_list_remove(&t->unmap.link);
+	wl_list_remove(&t->commit.link);
+	wl_list_remove(&t->destroy.link);
+	wl_list_remove(&t->request_move.link);
+	wl_list_remove(&t->request_resize.link);
+	wl_list_remove(&t->request_maximize.link);
+	wl_list_remove(&t->request_fullscreen.link);
+	if (t->decoration)
+		destroy_decoration(&t->destroy_decoration, NULL);
+	wlr_scene_node_destroy(&t->scene->node);
+	free(t);
+}
+
+static void toplevel_request_move(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, request_move);
+	if (t->floating && !t->fullscreen)
+		begin_interactive(t, CURSOR_MOVE, 0);
+}
+
+static void toplevel_request_resize(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, request_resize);
+	struct wlr_xdg_toplevel_resize_event *event = data;
+	if (t->floating && !t->fullscreen)
+		begin_interactive(t, CURSOR_RESIZE, event->edges);
+}
+
+static void toplevel_request_maximize(struct wl_listener *listener, void *data) {
+	/* Tiling decides sizes; still a configure must be sent in reply */
+	struct bliss_toplevel *t = wl_container_of(listener, t, request_maximize);
+	if (t->xdg->base->initialized)
+		wlr_xdg_surface_schedule_configure(t->xdg->base);
+}
+
+static void toplevel_request_fullscreen(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, request_fullscreen);
+	if (t->mapped)
+		toplevel_set_fullscreen(t, t->xdg->requested.fullscreen);
+	else if (t->xdg->base->initialized)
+		wlr_xdg_surface_schedule_configure(t->xdg->base);
+}
+
+void xdg_new_toplevel(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_toplevel *xdg = data;
+	struct bliss_toplevel *t = calloc(1, sizeof(*t));
+	if (!t)
+		return;
+	t->xdg = xdg;
+
+	t->scene = wlr_scene_tree_create(server.layers[LAYER_TILE]);
+	t->scene->node.data = t;
+	wlr_scene_node_set_enabled(&t->scene->node, false);
+	for (int i = 0; i < 4; i++)
+		t->border[i] = wlr_scene_rect_create(t->scene, 0, 0, style.border_inactive);
+	t->surface = wlr_scene_xdg_surface_create(t->scene, xdg->base);
+	xdg->base->data = t->surface;
+
+	t->map.notify = toplevel_map;
+	wl_signal_add(&xdg->base->surface->events.map, &t->map);
+	t->unmap.notify = toplevel_unmap;
+	wl_signal_add(&xdg->base->surface->events.unmap, &t->unmap);
+	t->commit.notify = toplevel_commit;
+	wl_signal_add(&xdg->base->surface->events.commit, &t->commit);
+	t->destroy.notify = toplevel_destroy;
+	wl_signal_add(&xdg->events.destroy, &t->destroy);
+	t->request_move.notify = toplevel_request_move;
+	wl_signal_add(&xdg->events.request_move, &t->request_move);
+	t->request_resize.notify = toplevel_request_resize;
+	wl_signal_add(&xdg->events.request_resize, &t->request_resize);
+	t->request_maximize.notify = toplevel_request_maximize;
+	wl_signal_add(&xdg->events.request_maximize, &t->request_maximize);
+	t->request_fullscreen.notify = toplevel_request_fullscreen;
+	wl_signal_add(&xdg->events.request_fullscreen, &t->request_fullscreen);
+}
+
+static void popup_commit(struct wl_listener *listener, void *data) {
+	struct bliss_popup *p = wl_container_of(listener, p, commit);
+	if (!p->xdg->base->initial_commit)
+		return;
+
+	/* Keep menus on screen: constrain to the output, in the root
+	 * toplevel's surface-local coordinates */
+	struct wlr_scene_tree *tree = p->xdg->base->data;
+	struct bliss_toplevel *t = toplevel_from_node(&tree->node);
+	if (t && t->output) {
+		struct wlr_box box = t->output->box;
+		int lx, ly;
+		wlr_scene_node_coords(&t->surface->node, &lx, &ly);
+		box.x -= lx;
+		box.y -= ly;
+		wlr_xdg_popup_unconstrain_from_box(p->xdg, &box);
+	}
+	wlr_xdg_surface_schedule_configure(p->xdg->base);
+}
+
+static void popup_destroy(struct wl_listener *listener, void *data) {
+	struct bliss_popup *p = wl_container_of(listener, p, destroy);
+	wl_list_remove(&p->commit.link);
+	wl_list_remove(&p->destroy.link);
+	free(p);
+}
+
+void xdg_new_popup(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_popup *xdg_popup = data;
+	struct wlr_xdg_surface *parent = xdg_popup->parent ?
+		wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent) : NULL;
+	if (!parent || !parent->data) {
+		/* Parent isn't one of ours (layer-shell popups come later) */
+		return;
+	}
+
+	struct bliss_popup *p = calloc(1, sizeof(*p));
+	if (!p)
+		return;
+	p->xdg = xdg_popup;
+	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent->data, xdg_popup->base);
+
+	p->commit.notify = popup_commit;
+	wl_signal_add(&xdg_popup->base->surface->events.commit, &p->commit);
+	p->destroy.notify = popup_destroy;
+	wl_signal_add(&xdg_popup->events.destroy, &p->destroy);
+}
