@@ -362,6 +362,7 @@ static void handle_new_lock(struct wl_listener *listener, void *data) {
 	}
 	server.lock = lock;
 	server.locked = true;
+	overview_close();
 	lock_set_visible(true);
 	/* Nothing underneath keeps the keyboard or the pointer */
 	wlr_seat_keyboard_notify_clear_focus(server.seat);

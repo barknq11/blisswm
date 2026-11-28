@@ -22,15 +22,15 @@
 
 struct bar bar = {.ipc_fd = -1};
 
-/* Gruvbox, until blisswm tells us its theme */
+/* Everforest, the default theme, until blisswm tells us its own */
 static const struct theme fallback_theme = {
-	.bg = {0x28 / 255.0, 0x28 / 255.0, 0x28 / 255.0},
-	.surface = {0x32 / 255.0, 0x30 / 255.0, 0x2f / 255.0},
-	.border = {0x3c / 255.0, 0x38 / 255.0, 0x36 / 255.0},
-	.accent = {0xd7 / 255.0, 0x99 / 255.0, 0x21 / 255.0},
-	.text = {0xeb / 255.0, 0xdb / 255.0, 0xb2 / 255.0},
-	.muted = {0x92 / 255.0, 0x83 / 255.0, 0x74 / 255.0},
-	.urgent = {0xcc / 255.0, 0x24 / 255.0, 0x1d / 255.0},
+	.bg = {0x2d / 255.0, 0x35 / 255.0, 0x3b / 255.0},
+	.surface = {0x34 / 255.0, 0x3f / 255.0, 0x44 / 255.0},
+	.border = {0x47 / 255.0, 0x52 / 255.0, 0x58 / 255.0},
+	.accent = {0xa7 / 255.0, 0xc0 / 255.0, 0x80 / 255.0},
+	.text = {0xd3 / 255.0, 0xc6 / 255.0, 0xaa / 255.0},
+	.muted = {0x85 / 255.0, 0x92 / 255.0, 0x89 / 255.0},
+	.urgent = {0xe6 / 255.0, 0x7e / 255.0, 0x80 / 255.0},
 };
 
 void spawn(const char *const argv[]) {

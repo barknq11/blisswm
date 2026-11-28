@@ -23,6 +23,7 @@ static void output_frame(struct wl_listener *listener, void *data) {
 
 	/* Step animations to this frame's time */
 	anim_tick();
+	overview_tick();
 
 	/* The scene only renders when something is damaged, so an idle desktop
 	 * costs nothing here */
@@ -62,6 +63,8 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	struct bliss_output *o = wl_container_of(listener, o, destroy);
 
 	layers_destroy_output(o);
+	dwindle_output_destroy(o);
+	overview_output_gone(o);
 	wl_list_remove(&o->frame.link);
 	wl_list_remove(&o->request_state.link);
 	wl_list_remove(&o->destroy.link);

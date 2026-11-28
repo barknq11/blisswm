@@ -163,38 +163,59 @@ void anim_workspace(struct bliss_output *o, int from, int to) {
 	}
 }
 
-/* ---- closing: fade a snapshot of the last frame ---- */
+/* ---- snapshots: a window's last frame as buffers of our own ---- */
 
-static void copy_buffer(struct wlr_scene_buffer *b, int sx, int sy, struct wlr_scene_tree *tree) {
+static void copy_buffer(struct wlr_scene_buffer *b, int sx, int sy, float scale,
+		struct wlr_scene_tree *tree) {
 	if (!b->buffer)
 		return;
 	struct wlr_scene_buffer *copy = wlr_scene_buffer_create(tree, b->buffer);
 	if (!copy)
 		return;
-	wlr_scene_node_set_position(&copy->node, sx, sy);
+	/* A zero destination size means the buffer's own */
+	int w = b->dst_width ? b->dst_width : b->buffer->width;
+	int h = b->dst_height ? b->dst_height : b->buffer->height;
+	wlr_scene_node_set_position(&copy->node, sx * scale, sy * scale);
 	wlr_scene_buffer_set_source_box(copy, &b->src_box);
-	wlr_scene_buffer_set_dest_size(copy, b->dst_width, b->dst_height);
+	wlr_scene_buffer_set_dest_size(copy, w * scale > 1 ? w * scale : 1,
+		h * scale > 1 ? h * scale : 1);
 	wlr_scene_buffer_set_transform(copy, b->transform);
 	wlr_scene_buffer_set_opacity(copy, b->opacity);
+	if (scale < 1)
+		wlr_scene_buffer_set_filter_mode(copy, WLR_SCALE_FILTER_BILINEAR);
 }
 
-/* By the time we hear of the unmap, the scene has already hidden the
- * surface's tree, so walk it ourselves: past that hidden top, but still
- * leaving out what's hidden further in (unmapped subsurfaces, popups) */
+/* Walk the tree ourselves rather than wlr_scene_node_for_each_buffer: a
+ * closing window's tree is already hidden by the time we hear of it, and so
+ * is any window's on another workspace. Go past that hidden top, but leave
+ * out what's hidden further in (unmapped subsurfaces, popups). */
 static void copy_tree(struct wlr_scene_node *node, int x, int y, int depth,
-		struct wlr_scene_tree *into) {
+		float scale, struct wlr_scene_tree *into) {
 	if (!node->enabled && depth > 1)
 		return;
 	x += node->x;
 	y += node->y;
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
-		copy_buffer(wlr_scene_buffer_from_node(node), x, y, into);
+		copy_buffer(wlr_scene_buffer_from_node(node), x, y, scale, into);
 	} else if (node->type == WLR_SCENE_NODE_TREE) {
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link)
-			copy_tree(child, x, y, depth + 1, into);
+			copy_tree(child, x, y, depth + 1, scale, into);
 	}
 }
+
+/* The window's pixels, scaled, into `into`; its corner at into's origin */
+void anim_snapshot(struct bliss_toplevel *t, float scale, struct wlr_scene_tree *into) {
+	if (t->surface)
+		copy_tree(&t->surface->node, 0, 0, 0, scale, into);
+}
+
+/* Any node's buffers, scaled, e.g. a wallpaper's layer surface */
+void anim_snapshot_node(struct wlr_scene_node *node, float scale, struct wlr_scene_tree *into) {
+	copy_tree(node, 0, 0, 0, scale, into);
+}
+
+/* ---- closing: fade a snapshot of the last frame ---- */
 
 void anim_close(struct bliss_toplevel *t) {
 	if (!config.animations || config.animation_ms <= 0 || !toplevel_visible(t) ||
@@ -219,13 +240,14 @@ void anim_close(struct bliss_toplevel *t) {
 		r = wlr_scene_rect_create(g->tree, bw, b.height - 2 * bw, c);
 		wlr_scene_node_set_position(&r->node, b.width - bw, bw);
 	}
-	copy_tree(&t->surface->node, 0, 0, 0, g->tree);
+	copy_tree(&t->surface->node, 0, 0, 0, 1, g->tree);
 	g->start = now_ms();
 	wl_list_insert(&ghosts, &g->link);
 	schedule_frames();
 }
 
-static void ghost_fade(struct wlr_scene_node *node, float alpha) {
+/* Fade a tree of our own buffers and opaque rects to `alpha` */
+void anim_fade_tree(struct wlr_scene_node *node, float alpha) {
 	if (node->type == WLR_SCENE_NODE_BUFFER) {
 		wlr_scene_buffer_set_opacity(wlr_scene_buffer_from_node(node), alpha);
 	} else if (node->type == WLR_SCENE_NODE_RECT) {
@@ -240,7 +262,7 @@ static void ghost_fade(struct wlr_scene_node *node, float alpha) {
 		struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
 		struct wlr_scene_node *child;
 		wl_list_for_each(child, &tree->children, link)
-			ghost_fade(child, alpha);
+			anim_fade_tree(child, alpha);
 	}
 }
 
@@ -280,7 +302,7 @@ void anim_tick(void) {
 			continue;
 		}
 		/* Linear: easing out would make it vanish in the first few frames */
-		ghost_fade(&g->tree->node, 1 - p);
+		anim_fade_tree(&g->tree->node, 1 - p);
 	}
 }
 

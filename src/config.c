@@ -483,7 +483,7 @@ static void config_defaults(struct bliss_config *c) {
 		.shadow_color = {0, 0, 0, 0.45f},
 		.animations = true,
 		.animation_ms = 180,
-		.theme_name = xstrdup("gruvbox"),
+		.theme_name = xstrdup("everforest"),
 		.keyboard = {.repeat_rate = 35, .repeat_delay = 250},
 		.pointer = {.accel_profile = ACCEL_DEFAULT, .tap = true},
 	};
@@ -506,7 +506,16 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 			c->mfact = f;
 		} else if (!strcmp(k, "master_count"))
 			ok = parse_int(n, 0, 16, &c->nmaster, err);
-		else if (!strcmp(k, "focus_follows_mouse"))
+		else if (!strcmp(k, "layout")) {
+			const char *v = n->nargs == 2 ? n->args[1] : "";
+			ok = true;
+			if (!strcmp(v, "master"))
+				c->layout = LAYOUT_MASTER;
+			else if (!strcmp(v, "dwindle"))
+				c->layout = LAYOUT_DWINDLE;
+			else
+				ok = parse_error(err, n->line, "layout wants master or dwindle");
+		} else if (!strcmp(k, "focus_follows_mouse"))
 			ok = parse_bool(n, &c->focus_follows_mouse, err);
 		else if (!strcmp(k, "allow_tearing"))
 			ok = parse_bool(n, &c->allow_tearing, err);

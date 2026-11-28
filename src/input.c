@@ -53,13 +53,24 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 		for (int i = 0; i < nsyms && !handled; i++)
 			handled = handle_vt_switch(syms[i]);
 
-		/* Binds match the unshifted key, so "Mod+Shift+1" means 1, not '!' */
+		/* Binds match the unshifted key, so "Mod+Shift+1" means 1, not '!'.
+		 * Try the active layout, then the first one: with "us,ara" active
+		 * in Arabic, Mod+q still means q. */
 		xkb_layout_index_t layout = xkb_state_key_get_layout(state, keycode);
-		nsyms = xkb_keymap_key_get_syms_by_level(kb->wlr_keyboard->keymap,
-			keycode, layout, 0, &syms);
-		/* While locked, nothing but the locker sees keys */
-		for (int i = 0; i < nsyms && !handled && !server.locked; i++)
-			handled = handle_keybinding(mods, syms[i]);
+		for (xkb_layout_index_t l = layout;; l = 0) {
+			nsyms = xkb_keymap_key_get_syms_by_level(kb->wlr_keyboard->keymap,
+				keycode, l, 0, &syms);
+			/* While locked, nothing but the locker sees keys; while the
+			 * overview is up, it takes them before the binds */
+			for (int i = 0; i < nsyms && !handled && !server.locked; i++) {
+				if (overview_active())
+					handled = overview_key(mods, syms[i]);
+				if (!handled)
+					handled = handle_keybinding(mods, syms[i]);
+			}
+			if (handled || l == 0)
+				break;
+		}
 	}
 
 	if (!handled) {
@@ -291,6 +302,7 @@ void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t
 			server.grab_x = server.cursor->x;
 			server.grab_y = server.cursor->y;
 			server.grab_mfact = t->output ? t->output->mfact : config.mfact;
+			dwindle_drag_begin(t);
 			/* Vertically, move the row edge nearest the cursor: the one
 			 * below if grabbed in the lower half, else the one above */
 			bool lower = server.cursor->y > t->geom.y + t->geom.height / 2.0;
@@ -428,6 +440,7 @@ static void process_tile_move(void) {
 		struct bliss_toplevel *target = tile_at(o, cx, cy, t);
 		if (target) {
 			list_swap(&t->link, &target->link);
+			dwindle_swap(t, target);
 			arrange(o);
 		}
 	}
@@ -440,6 +453,12 @@ static void process_tile_resize(void) {
 	struct bliss_output *o = server.grabbed->output;
 	if (!o)
 		return;
+	if (config.layout == LAYOUT_DWINDLE) {
+		/* The nearest split each way follows the pointer */
+		if (dwindle_drag(server.cursor->x - server.grab_x, server.cursor->y - server.grab_y))
+			arrange(o);
+		return;
+	}
 	int area = o->usable.width - 2 * config.gaps_outer - config.gaps_inner;
 	if (area <= 0)
 		return;
@@ -474,6 +493,10 @@ static void process_tile_resize(void) {
 }
 
 static void process_motion(uint32_t time, bool real_motion) {
+	if (overview_active()) {
+		overview_motion(server.cursor->x, server.cursor->y);
+		return;
+	}
 	switch (server.cursor_mode) {
 	case CURSOR_MOVE:
 		process_move();
@@ -527,6 +550,11 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_button_event *event = data;
 	idle_activity();
 
+	if (overview_active()) {
+		overview_button(event->button, event->state == WL_POINTER_BUTTON_STATE_PRESSED);
+		return;
+	}
+
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (server.cursor_mode != CURSOR_PASSTHROUGH) {
 			end_interactive();
@@ -566,6 +594,8 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 static void cursor_axis(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_axis_event *event = data;
 	idle_activity();
+	if (overview_active())
+		return;
 
 	/* Mod + wheel walks the workspaces, a notch at a time; the window
 	 * under the pointer doesn't see it */
@@ -683,3 +713,20 @@ void seat_init(void) {
 	server.request_cursor_shape.notify = request_cursor_shape;
 	wl_signal_add(&shape_mgr->events.request_set_shape, &server.request_cursor_shape);
 }
+
+#ifdef BLISSWM_TEST
+/* Test builds only: pointer input without a pointer, through the same
+ * paths a real mouse takes */
+void input_test_pointer(double x, double y, int button, bool pressed) {
+	wlr_cursor_warp_closest(server.cursor, NULL, x, y);
+	process_motion(now_msec(), true);
+	if (!button)
+		return;
+	struct wlr_pointer_button_event event = {
+		.time_msec = now_msec(),
+		.button = button,
+		.state = pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED,
+	};
+	cursor_button(NULL, &event);
+}
+#endif

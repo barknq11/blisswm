@@ -67,6 +67,10 @@ void toplevel_set_fullscreen(struct bliss_toplevel *t, bool fullscreen) {
 /* dwm's master/stack: nmaster windows share the left column, the rest
  * stack on the right */
 static void tile(struct bliss_output *o) {
+	if (config.layout == LAYOUT_DWINDLE) {
+		dwindle_tile(o);
+		return;
+	}
 	int n = 0;
 	struct bliss_toplevel *t;
 	wl_list_for_each(t, &server.toplevels, link)
@@ -293,6 +297,7 @@ void toplevel_unmapped(struct bliss_toplevel *t) {
 	if (server.grab_above == t || server.grab_below == t)
 		server.grab_above = server.grab_below = NULL;
 	anim_close(t);
+	dwindle_remove(t);
 	t->mapped = false;
 	wl_list_remove(&t->link);
 	wl_list_remove(&t->focus_link);
@@ -305,6 +310,7 @@ void toplevel_unmapped(struct bliss_toplevel *t) {
 	ipc_event_window("window_close", t);
 	foreign_toplevel_unmap(t);
 	arrange(t->output);
+	overview_window_gone(t);
 	if (was_focused)
 		focus(focus_top(t->output));
 	pointer_refocus();

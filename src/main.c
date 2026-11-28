@@ -234,6 +234,7 @@ static void setup(void) {
 
 static void cleanup(void) {
 	xwayland_finish();
+	overview_close(); /* its pictures hold client buffers too */
 	wl_display_destroy_clients(server.display);
 	/* Closing them all left fading snapshots holding their buffers */
 	anim_finish();

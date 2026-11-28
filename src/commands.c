@@ -207,6 +207,7 @@ static bool cmd_swap(struct cmd_ctx *ctx) {
 	if (!n)
 		return true;
 	list_swap(&t->link, &n->link);
+	dwindle_swap(t, n);
 	arrange(t->output);
 	return true;
 }
@@ -215,6 +216,15 @@ static bool cmd_zoom(struct cmd_ctx *ctx) {
 	struct bliss_toplevel *t = focused_toplevel();
 	if (!t || t->floating || t->fullscreen)
 		return true;
+	if (config.layout == LAYOUT_DWINDLE) {
+		/* Trade places with the first (largest) window */
+		struct bliss_toplevel *first = dwindle_first(t);
+		if (first && first != t) {
+			dwindle_swap(t, first);
+			arrange(t->output);
+		}
+		return true;
+	}
 	struct bliss_toplevel *first = NULL, *it;
 	wl_list_for_each(it, &server.toplevels, link) {
 		if (on_output(it, t->output, true)) {
@@ -232,6 +242,78 @@ static bool cmd_zoom(struct cmd_ctx *ctx) {
 	wl_list_insert(&server.toplevels, &t->link);
 	arrange(t->output);
 	focus(t);
+	return true;
+}
+
+/* Dwindle: flip the focused window's split between side by side and
+ * top and bottom */
+static bool cmd_togglesplit(struct cmd_ctx *ctx) {
+	struct bliss_toplevel *t = focused_toplevel();
+	if (!t || t->floating || t->fullscreen || config.layout != LAYOUT_DWINDLE)
+		return true;
+	dwindle_toggle_split(t);
+	arrange(t->output);
+	return true;
+}
+
+/* Grow the focused window by X and Y pixels (negative shrinks) */
+static bool cmd_resize(struct cmd_ctx *ctx) {
+	char *end_x, *end_y;
+	long dx = ctx->argc == 3 ? strtol(ctx->argv[1], &end_x, 10) : 0;
+	long dy = ctx->argc == 3 ? strtol(ctx->argv[2], &end_y, 10) : 0;
+	if (ctx->argc != 3 || *end_x || *end_y)
+		return fail(ctx, "resize wants X and Y in pixels, like resize 40 0", NULL);
+	struct bliss_toplevel *t = focused_toplevel();
+	if (!t || t->fullscreen || !t->output)
+		return true;
+	if (t->floating) {
+		t->float_geom.width += dx;
+		t->float_geom.height += dy;
+		toplevel_resize(t, t->float_geom);
+		return true;
+	}
+	if (config.layout == LAYOUT_DWINDLE) {
+		dwindle_resize(t, dx, dy);
+	} else {
+		/* Master: sideways moves the split, towards whichever side it's on */
+		struct bliss_output *o = t->output;
+		int area = o->usable.width - 2 * config.gaps_outer - config.gaps_inner;
+		bool master = false;
+		struct bliss_toplevel *it;
+		int i = 0;
+		wl_list_for_each(it, &server.toplevels, link) {
+			if (!on_output(it, o, true))
+				continue;
+			if (it == t)
+				master = i < o->nmaster;
+			i++;
+		}
+		if (area > 0) {
+			float f = o->mfact + (master ? dx : -dx) / (float)area;
+			o->mfact = f < 0.1f ? 0.1f : f > 0.9f ? 0.9f : f;
+		}
+		/* Up and down: a bigger share of its column */
+		if (dy && t->geom.height > 0) {
+			float f = t->cfact * (t->geom.height + dy) / (float)t->geom.height;
+			t->cfact = f < 0.1f ? 0.1f : f > 10 ? 10 : f;
+		}
+	}
+	arrange(t->output);
+	return true;
+}
+
+/* master, dwindle, or toggle between them */
+static bool cmd_layout(struct cmd_ctx *ctx) {
+	const char *a = ctx->argc == 2 ? ctx->argv[1] : "";
+	if (!strcmp(a, "master"))
+		config.layout = LAYOUT_MASTER;
+	else if (!strcmp(a, "dwindle"))
+		config.layout = LAYOUT_DWINDLE;
+	else if (!strcmp(a, "toggle"))
+		config.layout = config.layout == LAYOUT_DWINDLE ? LAYOUT_MASTER : LAYOUT_DWINDLE;
+	else
+		return fail(ctx, "layout wants master, dwindle or toggle", NULL);
+	arrange_all();
 	return true;
 }
 
@@ -374,6 +456,33 @@ static bool cmd_theme(struct cmd_ctx *ctx) {
 	return true;
 }
 
+static bool cmd_overview(struct cmd_ctx *ctx) {
+	overview_toggle();
+	return true;
+}
+
+#ifdef BLISSWM_TEST
+/* Test builds only: test_pointer X Y [press|release BUTTON], test_key NAME */
+void input_test_pointer(double x, double y, int button, bool pressed);
+static bool cmd_test_pointer(struct cmd_ctx *ctx) {
+	if (ctx->argc < 3)
+		return fail(ctx, "test_pointer X Y [press|release BUTTON]", NULL);
+	int button = ctx->argc == 5 ? atoi(ctx->argv[4]) : 0;
+	input_test_pointer(atof(ctx->argv[1]), atof(ctx->argv[2]), button,
+		ctx->argc == 5 && !strcmp(ctx->argv[3], "press"));
+	return true;
+}
+
+static bool cmd_test_key(struct cmd_ctx *ctx) {
+	if (ctx->argc != 2)
+		return fail(ctx, "test_key KEYSYM", NULL);
+	xkb_keysym_t sym = xkb_keysym_from_name(ctx->argv[1], XKB_KEYSYM_CASE_INSENSITIVE);
+	if (!(overview_active() && overview_key(0, sym)))
+		handle_keybinding(0, sym);
+	return true;
+}
+#endif
+
 static bool cmd_quit(struct cmd_ctx *ctx) {
 	quit();
 	return true;
@@ -512,6 +621,14 @@ static const struct {
 	{"focus", cmd_focus},
 	{"swap", cmd_swap},
 	{"kill", cmd_kill},
+	{"togglesplit", cmd_togglesplit},
+	{"resize", cmd_resize},
+	{"layout", cmd_layout},
+	{"overview", cmd_overview},
+#ifdef BLISSWM_TEST
+	{"test_pointer", cmd_test_pointer},
+	{"test_key", cmd_test_key},
+#endif
 	{"center", cmd_center},
 	{"zoom", cmd_zoom},
 	{"master_ratio", cmd_master_ratio},

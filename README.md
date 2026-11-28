@@ -47,6 +47,31 @@ Layer-shell clients work: bars (waybar), launchers (rofi, fuzzel), wallpapers
 (swaybg) and notification daemons (mako). Bars reserve their space, fullscreen
 windows cover them, and launchers keep the keyboard until they close.
 
+## Layouts
+
+`layout master` is dwm's: a master column and a stack beside it. `layout
+dwindle` is Hyprland's default: every new window splits the focused one in
+two, side by side if it's wider than tall, else top and bottom, and closing a
+window gives its half back. `togglesplit` fixes a split the other way.
+Super+right-drag moves the nearest split each way; `resize` grows a window by
+pixels.
+
+Keyboard layouts: `layout us,ara` with `options grp:alt_shift_toggle` gives
+two layouts switched with Alt+Shift. Binds always match the first layout, so
+they keep working whichever one is active.
+
+## Overview
+
+Super+Tab (the `overview` command) shows every workspace with windows on it,
+plus the one you're on and a free one, as a grid of pictures of their windows
+over the wallpaper. The pictures refresh ten times a second, so videos keep
+moving.
+
+- Click a workspace to go there, or a window to go to it
+- Drag a window onto another workspace to move it there (the free one too)
+- Arrows and Enter pick a workspace, 1-9 and 0 jump straight to one
+- Escape, Super+Tab, right-click or a click outside the grid closes it
+
 ## Animations and shadows
 
 Windows glide to where the layout puts them, grow and fade in when they open,
@@ -163,8 +188,8 @@ rule title "Steam*"  { workspace 5 }
 
 | Section | Settings |
 |---|---|
-| `theme NAME` | gruvbox, everforest, catppuccin, or your own |
-| `general { }` | `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration` |
+| `theme NAME` | everforest (the default), gruvbox, catppuccin, or your own |
+| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
@@ -204,10 +229,14 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 | `focus DIR`, `swap DIR`, `zoom` | Move focus, swap windows, swap with master. DIR is `next`, `prev` (tiling order) or `left`, `right`, `up`, `down` (on screen) |
 | `master_ratio +0.05\|-0.05\|0.6` | Adjust or set the master area |
 | `master_count +1\|-1\|2` | Adjust or set how many windows share the master area |
+| `layout master\|dwindle\|toggle` | Switch layouts live |
+| `togglesplit` | Dwindle: flip the focused window's split between side by side and stacked |
+| `resize X Y` | Grow the focused window by X and Y pixels (negative shrinks) |
 | `float on\|off\|toggle`, `fullscreen on\|off\|toggle` | |
 | `center` | Centre a floating window |
 | `kill` | End the focused window's process, for apps that ignore `close` |
 | `workspace N\|next\|prev\|back`, `move_to_workspace N [follow]` | Ten workspaces. `back` returns to the previous one; `follow` goes along with the window |
+| `overview` | Show or hide the overview |
 | `theme NAME`, `reload`, `quit` | |
 | `get windows\|focused\|workspaces\|outputs\|theme\|version` | Query state as JSON |
 
@@ -246,6 +275,7 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 | Mod+Shift+1..9 | Move window to workspace |
 | Mod+drag left | Tiled: drag to another slot (windows trade places as you go). Floating: move |
 | Mod+drag right | Tiled: drag the master/stack split. Floating: resize |
+| Mod+Tab | Overview |
 | Mod+Shift+r | Reload config |
 | Mod+Shift+e | Quit |
 | Ctrl+Alt+F1..F12 | Switch VT |

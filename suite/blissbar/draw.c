@@ -20,7 +20,6 @@
 #define ICON_VOLUME_DOWN ""
 #define ICON_VOLUME_MUTE ""
 #define ICON_VOLUME_OFF  ""
-#define ICON_LAN         ""
 #define ICON_WIFI        ""
 #define ICON_OFFLINE     ""
 #define ICON_SCHEDULE    ""
@@ -163,8 +162,8 @@ static int draw_network(struct bar_output *o, cairo_t *cr, int right) {
 		return module(o, cr, right, MOD_NETWORK, ICON_OFFLINE, "offline", bar.theme.muted);
 	const char *label = bar.net_show_ip && bar.net_ip[0] ? bar.net_ip :
 		bar.net_wifi ? (bar.net_ssid[0] ? bar.net_ssid : "wi-fi") : "wired";
-	return module(o, cr, right, MOD_NETWORK, bar.net_wifi ? ICON_WIFI : ICON_LAN,
-		label, bar.theme.text);
+	/* Wired gets the Wi-Fi glyph too: one clean shape for "online" */
+	return module(o, cr, right, MOD_NETWORK, ICON_WIFI, label, bar.theme.text);
 }
 
 /* Tray icons in square cells, like the workspaces; a line under one that

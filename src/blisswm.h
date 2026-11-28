@@ -28,6 +28,7 @@
 struct wlr_foreign_toplevel_handle_v1;
 struct wlr_ext_foreign_toplevel_handle_v1;
 struct wlr_session_lock_v1;
+struct bsp_node;
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 /* Scene layers, bottom to top. LAYER_SHELL_* hold layer-shell surfaces. */
@@ -42,6 +43,7 @@ enum layer {
 	LAYER_FULLSCREEN, /* above bars, so games and videos cover them */
 	LAYER_SHELL_OVERLAY,
 	LAYER_POPUP,      /* menus of layer surfaces */
+	LAYER_OVERVIEW,   /* every workspace at once, over everything but the lock */
 	LAYER_LOCK,       /* lock screen: covers and blocks everything */
 	LAYER_COUNT,
 };
@@ -72,6 +74,7 @@ struct bliss_output {
 	struct wl_list layers; /* bliss_layer.link */
 	int workspace;
 	int prev_workspace; /* for `workspace back` */
+	struct bsp_node *bsp[NUM_WORKSPACES]; /* dwindle trees */
 	int nmaster;
 	float mfact;
 
@@ -114,6 +117,7 @@ struct bliss_toplevel {
 	} anim;
 	float alpha;
 	float cfact; /* share of its tiling column's height, 1 by default */
+	struct bsp_node *leaf; /* its place in a dwindle tree, if any */
 	struct wlr_box float_geom;
 	uint32_t id; /* stable id for IPC */
 	struct bliss_output *output;
@@ -265,6 +269,11 @@ struct bliss_theme {
 	float bg[4], surface[4], border[4], accent[4], text[4], muted[4], urgent[4];
 };
 
+enum layout_kind {
+	LAYOUT_MASTER,  /* dwm: master column and a stack */
+	LAYOUT_DWINDLE, /* Hyprland: every new window splits the focused one */
+};
+
 enum accel_profile {
 	ACCEL_DEFAULT,
 	ACCEL_FLAT,
@@ -278,6 +287,7 @@ struct bliss_config {
 	float mfact;
 	int nmaster;
 	bool focus_follows_mouse;
+	enum layout_kind layout;
 	bool allow_tearing;
 	bool blur;
 	int blur_radius, blur_passes;
@@ -437,6 +447,18 @@ void effects_toplevel_update(struct bliss_toplevel *t);
 void effects_layer_create(struct bliss_layer *l);
 void effects_layer_update(struct bliss_layer *l);
 
+/* dwindle.c: the Hyprland-style layout */
+struct bsp_node;
+void dwindle_tile(struct bliss_output *o);
+void dwindle_remove(struct bliss_toplevel *t);
+void dwindle_swap(struct bliss_toplevel *a, struct bliss_toplevel *b);
+struct bliss_toplevel *dwindle_first(struct bliss_toplevel *t);
+void dwindle_toggle_split(struct bliss_toplevel *t);
+void dwindle_resize(struct bliss_toplevel *t, int dx, int dy);
+void dwindle_drag_begin(struct bliss_toplevel *t);
+bool dwindle_drag(double dx, double dy);
+void dwindle_output_destroy(struct bliss_output *o);
+
 /* anim.c: windows ease to where layout puts them */
 void toplevel_place(struct bliss_toplevel *t, struct wlr_box box);
 void anim_move(struct bliss_toplevel *t, struct wlr_box to);
@@ -446,6 +468,20 @@ void anim_workspace(struct bliss_output *o, int from, int to);
 void anim_tick(void);
 bool anim_running(void);
 void anim_finish(void);
+void anim_snapshot(struct bliss_toplevel *t, float scale, struct wlr_scene_tree *into);
+void anim_snapshot_node(struct wlr_scene_node *node, float scale, struct wlr_scene_tree *into);
+void anim_fade_tree(struct wlr_scene_node *node, float alpha);
+
+/* overview.c: every workspace at once */
+bool overview_active(void);
+void overview_toggle(void);
+void overview_close(void);
+bool overview_key(uint32_t mods, xkb_keysym_t sym);
+void overview_motion(double x, double y);
+void overview_button(uint32_t button, bool pressed);
+void overview_tick(void);
+void overview_window_gone(struct bliss_toplevel *t);
+void overview_output_gone(struct bliss_output *o);
 
 /* commands.c */
 bool handle_keybinding(uint32_t mods, xkb_keysym_t sym);
