@@ -478,6 +478,11 @@ static void config_defaults(struct bliss_config *c) {
 		.blur = true,
 		.blur_radius = 5,
 		.blur_passes = 3,
+		.shadows = true,
+		.shadow_blur = 14,
+		.shadow_color = {0, 0, 0, 0.45f},
+		.animations = true,
+		.animation_ms = 180,
 		.theme_name = xstrdup("gruvbox"),
 		.keyboard = {.repeat_rate = 35, .repeat_delay = 250},
 		.pointer = {.accel_profile = ACCEL_DEFAULT, .tap = true},
@@ -511,6 +516,16 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 			ok = parse_int(n, 1, 32, &c->blur_radius, err);
 		else if (!strcmp(k, "blur_passes"))
 			ok = parse_int(n, 1, 8, &c->blur_passes, err);
+		else if (!strcmp(k, "shadows"))
+			ok = parse_bool(n, &c->shadows, err);
+		else if (!strcmp(k, "shadow_blur"))
+			ok = parse_int(n, 0, 100, &c->shadow_blur, err);
+		else if (!strcmp(k, "shadow_color"))
+			ok = parse_color(n, c->shadow_color, err);
+		else if (!strcmp(k, "animations"))
+			ok = parse_bool(n, &c->animations, err);
+		else if (!strcmp(k, "animation_duration"))
+			ok = parse_int(n, 0, 2000, &c->animation_ms, err);
 		else
 			ok = unknown(n, "general setting", err);
 		if (!ok)

@@ -336,13 +336,17 @@ void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t
 
 static void end_interactive(void) {
 	struct bliss_toplevel *t = server.grabbed;
-	if (server.cursor_mode == CURSOR_TILE_MOVE && t && !t->floating) {
-		/* Drop it into the slot it was dragged to */
-		wlr_scene_node_reparent(&t->scene->node, server.layers[LAYER_TILE]);
-		arrange(t->output);
-	}
+	bool drop = server.cursor_mode == CURSOR_TILE_MOVE && t && !t->floating;
 	server.cursor_mode = CURSOR_PASSTHROUGH;
 	server.grabbed = NULL;
+	if (drop) {
+		/* Drop it into the slot it was dragged to, gliding from where the
+		 * cursor left it */
+		wlr_scene_node_reparent(&t->scene->node, server.layers[LAYER_TILE]);
+		t->shown.x = t->scene->node.x;
+		t->shown.y = t->scene->node.y;
+		arrange(t->output);
+	}
 	set_default_cursor();
 	pointer_refocus();
 }
@@ -351,6 +355,8 @@ static void process_move(void) {
 	struct bliss_toplevel *t = server.grabbed;
 	t->geom.x = t->float_geom.x = server.cursor->x - server.grab_x;
 	t->geom.y = t->float_geom.y = server.cursor->y - server.grab_y;
+	t->shown.x = t->geom.x;
+	t->shown.y = t->geom.y;
 	/* Only the position changes, so skip the configure round trip... */
 	wlr_scene_node_set_position(&t->scene->node, t->geom.x, t->geom.y);
 	/* ...except X11, which places its menus from where it thinks it is */

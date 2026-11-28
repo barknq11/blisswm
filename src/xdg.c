@@ -158,6 +158,7 @@ void xdg_new_toplevel(struct wl_listener *listener, void *data) {
 	static uint32_t next_id = 1;
 	t->kind = KIND_TOPLEVEL;
 	t->cfact = 1.0f;
+	t->alpha = 1.0f;
 	t->xdg = xdg;
 	t->id = next_id++;
 

@@ -18,15 +18,17 @@ void toplevel_update_surface(struct bliss_toplevel *t) {
 	/* The xdg scene tree already offsets its surface by -g.x, -g.y, so
 	 * the window geometry's corner lands on the node's position */
 	wlr_scene_node_set_position(&t->surface->node, bw, bw);
+	/* Crop to what's drawn, which lags geom while it animates */
 	struct wlr_box clip = {
 		.x = g.x,
 		.y = g.y,
-		.width = t->geom.width - 2 * bw,
-		.height = t->geom.height - 2 * bw,
+		.width = t->shown.width - 2 * bw,
+		.height = t->shown.height - 2 * bw,
 	};
 	wlr_scene_subsurface_tree_set_clip(&t->surface->node, &clip);
 }
 
+/* Give it a new box: the client hears now, the drawing follows (anim.c) */
 void toplevel_resize(struct bliss_toplevel *t, struct wlr_box box) {
 	int bw = toplevel_border(t);
 	if (box.width < 2 * bw + 1)
@@ -34,19 +36,7 @@ void toplevel_resize(struct bliss_toplevel *t, struct wlr_box box) {
 	if (box.height < 2 * bw + 1)
 		box.height = 2 * bw + 1;
 	t->geom = box;
-
-	wlr_scene_node_set_position(&t->scene->node, box.x, box.y);
-	wlr_scene_rect_set_size(t->border[0], box.width, bw);
-	wlr_scene_rect_set_size(t->border[1], box.width, bw);
-	wlr_scene_rect_set_size(t->border[2], bw, box.height - 2 * bw);
-	wlr_scene_rect_set_size(t->border[3], bw, box.height - 2 * bw);
-	wlr_scene_node_set_position(&t->border[0]->node, 0, 0);
-	wlr_scene_node_set_position(&t->border[1]->node, 0, box.height - bw);
-	wlr_scene_node_set_position(&t->border[2]->node, 0, bw);
-	wlr_scene_node_set_position(&t->border[3]->node, box.width - bw, bw);
-
-	toplevel_update_surface(t);
-	effects_toplevel_update(t);
+	anim_move(t, box);
 	toplevel_configure(t, box.x + bw, box.y + bw, box.width - 2 * bw, box.height - 2 * bw);
 }
 
@@ -146,7 +136,9 @@ void arrange(struct bliss_output *o) {
 		if (t->output != o)
 			continue;
 		bool visible = toplevel_visible(t);
-		wlr_scene_node_set_enabled(&t->scene->node, visible);
+		/* One sliding off with its workspace stays until it's gone */
+		bool leaving = t->anim.active && t->anim.hide_when_done;
+		wlr_scene_node_set_enabled(&t->scene->node, visible || leaving);
 		if (!visible)
 			continue;
 		if (t->fullscreen)
@@ -281,6 +273,8 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 		toplevel_set_fullscreen(t, true);
 
 	arrange(o);
+	if (toplevel_visible(t))
+		anim_open(t);
 	foreign_toplevel_map(t);
 	ipc_event_window("window_open", t);
 	/* A rule may have sent it to a workspace that isn't showing */
@@ -298,10 +292,15 @@ void toplevel_unmapped(struct bliss_toplevel *t) {
 	/* A neighbour of a row-edge drag closed: stop moving that edge */
 	if (server.grab_above == t || server.grab_below == t)
 		server.grab_above = server.grab_below = NULL;
+	anim_close(t);
 	t->mapped = false;
 	wl_list_remove(&t->link);
 	wl_list_remove(&t->focus_link);
 	wlr_scene_node_set_enabled(&t->scene->node, false);
+	/* If it maps again, it opens fresh */
+	t->anim.active = false;
+	t->shown = (struct wlr_box){0};
+	t->alpha = 1;
 
 	ipc_event_window("window_close", t);
 	foreign_toplevel_unmap(t);

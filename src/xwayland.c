@@ -155,6 +155,7 @@ static void new_x11_surface(struct wl_listener *listener, void *data) {
 	static uint32_t next_id = 1u << 31; /* apart from xdg ids */
 	t->kind = KIND_TOPLEVEL;
 	t->cfact = 1.0f;
+	t->alpha = 1.0f;
 	t->x11 = true;
 	t->xwayland = x;
 	t->id = next_id++;

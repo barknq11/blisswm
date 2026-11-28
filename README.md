@@ -47,6 +47,19 @@ Layer-shell clients work: bars (waybar), launchers (rofi, fuzzel), wallpapers
 (swaybg) and notification daemons (mako). Bars reserve their space, fullscreen
 windows cover them, and launchers keep the keyboard until they close.
 
+## Animations and shadows
+
+Windows glide to where the layout puts them, grow and fade in when they open,
+fade out when they close, and workspaces slide sideways. Only the drawing
+moves: apps get their new size at once, and nothing is redrawn once
+everything has arrived. Fullscreen windows and the window you're dragging
+never animate. `animation_duration` is in milliseconds; `animations off`
+makes everything instant.
+
+`shadows` draws a soft shadow under each window, a little below it. It's
+clipped to outside the window, so it costs nothing underneath; fullscreen
+windows have none. `shadow_color` takes `#rrggbbaa`.
+
 ## Blur
 
 Transparent windows and bars (kitty with `background_opacity`, rofi, waybar)
@@ -151,7 +164,7 @@ rule title "Steam*"  { workspace 5 }
 | Section | Settings |
 |---|---|
 | `theme NAME` | gruvbox, everforest, catppuccin, or your own |
-| `general { }` | `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes` |
+| `general { }` | `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |

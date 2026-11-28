@@ -235,6 +235,8 @@ static void setup(void) {
 static void cleanup(void) {
 	xwayland_finish();
 	wl_display_destroy_clients(server.display);
+	/* Closing them all left fading snapshots holding their buffers */
+	anim_finish();
 	ipc_finish();
 	protocols_finish();
 	wl_event_source_remove(sigint_source);

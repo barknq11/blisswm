@@ -21,6 +21,9 @@ static void output_update_geometry(struct bliss_output *o) {
 static void output_frame(struct wl_listener *listener, void *data) {
 	struct bliss_output *o = wl_container_of(listener, o, frame);
 
+	/* Step animations to this frame's time */
+	anim_tick();
+
 	/* The scene only renders when something is damaged, so an idle desktop
 	 * costs nothing here */
 	if (!output_wants_tearing(o)) {
@@ -42,6 +45,9 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
 	wlr_scene_output_send_frame_done(o->scene_output, &now);
+	/* Keep frames coming until everything has arrived, then stop */
+	if (anim_running())
+		wlr_output_schedule_frame(o->wlr_output);
 }
 
 static void output_request_state(struct wl_listener *listener, void *data) {

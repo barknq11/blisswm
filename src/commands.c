@@ -313,9 +313,11 @@ static bool cmd_workspace(struct cmd_ctx *ctx) {
 		return false;
 	if (o->workspace == ws)
 		return true;
+	int from = o->workspace;
 	o->prev_workspace = o->workspace;
 	o->workspace = ws;
 	arrange(o);
+	anim_workspace(o, from, ws);
 	focus(focus_top(o));
 	ipc_event_workspace(o);
 	return true;
@@ -336,9 +338,11 @@ static bool cmd_move_to_workspace(struct cmd_ctx *ctx) {
 	struct bliss_output *o = t->output;
 	if (follow && o) {
 		/* Go along with it, and keep it focused there */
+		int from = o->workspace;
 		o->prev_workspace = o->workspace;
 		o->workspace = ws;
 		arrange(o);
+		anim_workspace(o, from, ws);
 		focus(t);
 		ipc_event_workspace(o);
 		return true;

@@ -100,9 +100,20 @@ struct bliss_toplevel {
 	struct wlr_scene_tree *surface; /* client surface tree; NULL while an X11 window is unmapped */
 	struct wlr_scene_rect *border[4];
 	struct wlr_scene_blur *blur; /* behind the surface, seen through transparency */
+	struct wlr_scene_shadow *shadow; /* under everything else */
 
-	struct wlr_box geom;
-	float cfact; /* share of its tiling column's height, 1 by default */ /* outer box including border, layout coords */
+	struct wlr_box geom; /* outer box including border, layout coords */
+	/* Where it's drawn: geom, or on its way there while animating */
+	struct wlr_box shown;
+	struct {
+		bool active;
+		struct wlr_box from, to;
+		float alpha_from, alpha_to;
+		uint32_t start; /* ms, CLOCK_MONOTONIC */
+		bool hide_when_done; /* slid off with its workspace */
+	} anim;
+	float alpha;
+	float cfact; /* share of its tiling column's height, 1 by default */
 	struct wlr_box float_geom;
 	uint32_t id; /* stable id for IPC */
 	struct bliss_output *output;
@@ -270,6 +281,11 @@ struct bliss_config {
 	bool allow_tearing;
 	bool blur;
 	int blur_radius, blur_passes;
+	bool shadows;
+	int shadow_blur;
+	float shadow_color[4];
+	bool animations;
+	int animation_ms;
 
 	char *theme_name;
 	struct bliss_theme theme;
@@ -420,6 +436,16 @@ void effects_toplevel_create(struct bliss_toplevel *t);
 void effects_toplevel_update(struct bliss_toplevel *t);
 void effects_layer_create(struct bliss_layer *l);
 void effects_layer_update(struct bliss_layer *l);
+
+/* anim.c: windows ease to where layout puts them */
+void toplevel_place(struct bliss_toplevel *t, struct wlr_box box);
+void anim_move(struct bliss_toplevel *t, struct wlr_box to);
+void anim_open(struct bliss_toplevel *t);
+void anim_close(struct bliss_toplevel *t);
+void anim_workspace(struct bliss_output *o, int from, int to);
+void anim_tick(void);
+bool anim_running(void);
+void anim_finish(void);
 
 /* commands.c */
 bool handle_keybinding(uint32_t mods, xkb_keysym_t sym);

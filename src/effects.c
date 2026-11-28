@@ -55,11 +55,43 @@ void effects_toplevel_create(struct bliss_toplevel *t) {
 	t->blur = wlr_scene_blur_create(t->scene, 0, 0);
 	wlr_scene_blur_set_should_only_blur_bottom_layer(t->blur, true);
 	wlr_scene_node_set_enabled(&t->blur->node, false);
+
+	/* Under the borders and everything else in the window */
+	float none[4] = {0};
+	t->shadow = wlr_scene_shadow_create(t->scene, 0, 0, 0, config.shadow_blur, none);
+	wlr_scene_node_lower_to_bottom(&t->shadow->node);
+	wlr_scene_node_set_enabled(&t->shadow->node, false);
+}
+
+/* A soft shadow, a little lower than the window, as if lit from above.
+ * It's clipped to outside the window, so nothing is drawn under it. */
+#define SHADOW_DROP 3
+
+static void shadow_update(struct bliss_toplevel *t) {
+	bool on = config.shadows && config.shadow_blur > 0 && !t->fullscreen && !t->unmanaged;
+	wlr_scene_node_set_enabled(&t->shadow->node, on);
+	if (!on)
+		return;
+	int s = config.shadow_blur;
+	struct wlr_box w = t->shown;
+	wlr_scene_shadow_set_blur_sigma(t->shadow, s);
+	wlr_scene_shadow_set_size(t->shadow, w.width + 2 * s, w.height + 2 * s);
+	wlr_scene_node_set_position(&t->shadow->node, -s, -s + SHADOW_DROP);
+	wlr_scene_shadow_set_clipped_region(t->shadow, (struct clipped_region){
+		.area = {s, s - SHADOW_DROP, w.width, w.height},
+		.corners = corner_radii_none(),
+	});
+	float c[4];
+	for (int i = 0; i < 3; i++)
+		c[i] = config.shadow_color[i] * config.shadow_color[3] * t->alpha;
+	c[3] = config.shadow_color[3] * t->alpha;
+	wlr_scene_shadow_set_color(t->shadow, c);
 }
 
 void effects_toplevel_update(struct bliss_toplevel *t) {
 	if (!t->blur)
 		return;
+	shadow_update(t);
 	int bw = toplevel_border(t);
 	/* Fullscreen games and videos are opaque; skip it so nothing stands in
 	 * the way of direct scanout */
@@ -68,7 +100,7 @@ void effects_toplevel_update(struct bliss_toplevel *t) {
 	if (!on)
 		return;
 	wlr_scene_node_set_position(&t->blur->node, bw, bw);
-	wlr_scene_blur_set_size(t->blur, t->geom.width - 2 * bw, t->geom.height - 2 * bw);
+	wlr_scene_blur_set_size(t->blur, t->shown.width - 2 * bw, t->shown.height - 2 * bw);
 }
 
 void effects_layer_create(struct bliss_layer *l) {
