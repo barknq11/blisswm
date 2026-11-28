@@ -196,6 +196,21 @@ static void setup(void) {
 
 static void cleanup(void) {
 	wl_display_destroy_clients(server.display);
+
+	/* wlroots asserts that nothing still listens to an object it destroys */
+	struct wl_listener *listeners[] = {
+		&server.new_output, &server.new_input,
+		&server.new_xdg_toplevel, &server.new_xdg_popup, &server.new_decoration,
+		&server.cursor_motion, &server.cursor_motion_absolute,
+		&server.cursor_button, &server.cursor_axis, &server.cursor_frame,
+		&server.request_cursor, &server.request_cursor_shape,
+		&server.pointer_focus_change, &server.request_set_selection,
+		&server.request_set_primary_selection, &server.request_start_drag,
+		&server.gpu_lost,
+	};
+	for (size_t i = 0; i < LENGTH(listeners); i++)
+		wl_list_remove(&listeners[i]->link);
+
 	wlr_xcursor_manager_destroy(server.cursor_mgr);
 	wlr_cursor_destroy(server.cursor);
 	/* Destroying the backend also destroys outputs and inputs */

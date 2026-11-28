@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <time.h>
+#include <wlr/backend/wayland.h>
 #include <wlr/util/log.h>
 
 #include "blisswm.h"
@@ -109,6 +110,12 @@ void output_new(struct wl_listener *listener, void *data) {
 	o->destroy.notify = output_destroy;
 	wl_signal_add(&wlr_output->events.destroy, &o->destroy);
 	wl_list_insert(server.outputs.prev, &o->link);
+
+	/* Name the window when nested so the host's taskbar knows what it is */
+	if (wlr_output_is_wl(wlr_output)) {
+		wlr_wl_output_set_app_id(wlr_output, "blisswm");
+		wlr_wl_output_set_title(wlr_output, "blisswm");
+	}
 
 	o->background = wlr_scene_rect_create(server.layers[LAYER_BG], 0, 0, style.bg);
 
