@@ -26,6 +26,12 @@ When nested, the modifier is **Alt** instead of Super so the host session keeps 
 
 Options: `-c <file>` config file, `-s <cmd>` startup command, `-d` debug logging, `-v` version.
 
+X11 apps (Steam, most games, older tools) run through Xwayland, which starts
+the first time an X11 app connects. They tile, float and go fullscreen like
+any other window; their menus and tooltips appear where X11 places them.
+In `get windows`, X11 windows have `"xwayland": true` and their WM_CLASS as
+`app_id`, which is also what rules match.
+
 Layer-shell clients work: bars (waybar), launchers (rofi, fuzzel), wallpapers
 (swaybg) and notification daemons (mako). Bars reserve their space, fullscreen
 windows cover them, and launchers keep the keyboard until they close.

@@ -2,7 +2,7 @@ VERSION    = 0.1.0-dev
 PREFIX    ?= /usr/local
 PKG_CONFIG ?= pkg-config
 
-PKGS = wlroots-0.20 wayland-server xkbcommon libinput
+PKGS = wlroots-0.20 wayland-server xkbcommon libinput xcb xcb-icccm
 
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \

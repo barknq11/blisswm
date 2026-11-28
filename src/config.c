@@ -1043,8 +1043,8 @@ void config_finish(void) {
 }
 
 void apply_rules(struct bliss_toplevel *t) {
-	const char *app_id = t->xdg->app_id ? t->xdg->app_id : "";
-	const char *title = t->xdg->title ? t->xdg->title : "";
+	const char *app_id = toplevel_app_id(t) ? toplevel_app_id(t) : "";
+	const char *title = toplevel_title(t) ? toplevel_title(t) : "";
 	for (size_t i = 0; i < config.nrules; i++) {
 		struct bliss_rule *r = &config.rules[i];
 		if (r->app_id && fnmatch(r->app_id, app_id, 0) != 0)

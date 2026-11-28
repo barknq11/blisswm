@@ -1,5 +1,8 @@
+#define _GNU_SOURCE /* waitid, WNOWAIT */
 #include <getopt.h>
+#include <errno.h>
 #include <signal.h>
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -22,6 +25,7 @@
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/util/log.h>
+#include <wlr/xwayland/server.h>
 
 #include "blisswm.h"
 
@@ -32,8 +36,11 @@ void spawn(const char *cmd) {
 	pid_t pid = fork();
 	if (pid == 0) {
 		setsid();
-		/* Children should not inherit our signal setup */
-		signal(SIGCHLD, SIG_DFL);
+		/* Children should not inherit our signal setup: the event loop
+		 * blocks SIGINT and SIGTERM, and we ignore SIGPIPE */
+		sigset_t none;
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
 		signal(SIGPIPE, SIG_DFL);
 		execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
 		_exit(127);
@@ -44,6 +51,25 @@ void spawn(const char *cmd) {
 
 void quit(void) {
 	wl_display_terminate(server.display);
+}
+
+/* Reap finished children, except Xwayland, which wlroots waits for itself.
+ * A handler rather than SIG_IGN: ignoring SIGCHLD survives exec, and
+ * Xwayland then can't wait for the xkbcomp it runs at startup. */
+static void handle_sigchld(int sig) {
+	int saved = errno;
+	siginfo_t info;
+	pid_t xwayland_pid = server.xwayland && server.xwayland->server ?
+		server.xwayland->server->pid : -1;
+	for (;;) {
+		info.si_pid = 0;
+		if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == 0)
+			break;
+		if (info.si_pid == xwayland_pid)
+			break;
+		waitpid(info.si_pid, NULL, 0);
+	}
+	errno = saved;
 }
 
 static int handle_signal(int sig, void *data) {
@@ -87,8 +113,7 @@ static void setup(void) {
 
 	sigint_source = wl_event_loop_add_signal(server.event_loop, SIGINT, handle_signal, NULL);
 	sigterm_source = wl_event_loop_add_signal(server.event_loop, SIGTERM, handle_signal, NULL);
-	/* Reap children automatically */
-	struct sigaction sa = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT | SA_RESTART};
+	struct sigaction sa = {.sa_handler = handle_sigchld, .sa_flags = SA_NOCLDSTOP | SA_RESTART};
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGCHLD, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
@@ -186,6 +211,7 @@ static void setup(void) {
 }
 
 static void cleanup(void) {
+	xwayland_finish();
 	wl_display_destroy_clients(server.display);
 	ipc_finish();
 	wl_event_source_remove(sigint_source);
@@ -270,8 +296,9 @@ int main(int argc, char *argv[]) {
 
 	setenv("WAYLAND_DISPLAY", socket, true);
 	setenv("XDG_CURRENT_DESKTOP", "blisswm", true);
-	/* Our children are Wayland clients now; don't let them find the host X */
+	/* Children get our Xwayland, never the host's X server */
 	unsetenv("DISPLAY");
+	xwayland_init();
 	ipc_init(socket);
 	config_run_execs();
 	if (startup_cmd)

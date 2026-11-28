@@ -11,12 +11,14 @@ static int toplevel_border(struct bliss_toplevel *t) {
 /* Place the client surface inside the borders and crop anything it draws
  * outside its window geometry (CSD shadows) */
 void toplevel_update_surface(struct bliss_toplevel *t) {
+	if (!t->surface)
+		return;
 	int bw = toplevel_border(t);
-	struct wlr_box *g = &t->xdg->base->geometry;
-	wlr_scene_node_set_position(&t->surface->node, bw - g->x, bw - g->y);
+	struct wlr_box g = toplevel_geometry(t);
+	wlr_scene_node_set_position(&t->surface->node, bw - g.x, bw - g.y);
 	struct wlr_box clip = {
-		.x = g->x,
-		.y = g->y,
+		.x = g.x,
+		.y = g.y,
 		.width = t->geom.width - 2 * bw,
 		.height = t->geom.height - 2 * bw,
 	};
@@ -42,7 +44,7 @@ void toplevel_resize(struct bliss_toplevel *t, struct wlr_box box) {
 	wlr_scene_node_set_position(&t->border[3]->node, box.width - bw, bw);
 
 	toplevel_update_surface(t);
-	wlr_xdg_toplevel_set_size(t->xdg, box.width - 2 * bw, box.height - 2 * bw);
+	toplevel_configure(t, box.x + bw, box.y + bw, box.width - 2 * bw, box.height - 2 * bw);
 }
 
 static void toplevel_reparent(struct bliss_toplevel *t) {
@@ -61,7 +63,7 @@ void toplevel_set_floating(struct bliss_toplevel *t, bool floating) {
 
 void toplevel_set_fullscreen(struct bliss_toplevel *t, bool fullscreen) {
 	t->fullscreen = fullscreen;
-	wlr_xdg_toplevel_set_fullscreen(t->xdg, fullscreen);
+	toplevel_send_fullscreen(t, fullscreen);
 	for (int i = 0; i < 4; i++)
 		wlr_scene_node_set_enabled(&t->border[i]->node, !fullscreen);
 	toplevel_reparent(t);
@@ -145,7 +147,7 @@ struct bliss_toplevel *focused_toplevel(void) {
 		return NULL;
 	struct bliss_toplevel *t;
 	wl_list_for_each(t, &server.toplevels, link)
-		if (t->xdg->base->surface == surface)
+		if (toplevel_surface(t) == surface)
 			return t;
 	return NULL;
 }
@@ -163,14 +165,14 @@ void focus(struct bliss_toplevel *t) {
 	struct wlr_seat *seat = server.seat;
 	struct bliss_toplevel *prev = focused_toplevel();
 
-	if (t && !toplevel_visible(t))
+	if (t && (t->unmanaged || !toplevel_visible(t)))
 		return;
 	/* A launcher or lock screen keeps the keyboard until it closes */
 	if (server.exclusive_layer)
 		return;
 
 	if (prev && prev != t) {
-		wlr_xdg_toplevel_set_activated(prev->xdg, false);
+		toplevel_set_activated(prev, false);
 		for (int i = 0; i < 4; i++)
 			wlr_scene_rect_set_color(prev->border[i], config.border_inactive);
 	}
@@ -189,13 +191,13 @@ void focus(struct bliss_toplevel *t) {
 
 	if (prev == t)
 		return;
-	wlr_xdg_toplevel_set_activated(t->xdg, true);
+	toplevel_set_activated(t, true);
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
 	if (kb)
-		wlr_seat_keyboard_notify_enter(seat, t->xdg->base->surface,
+		wlr_seat_keyboard_notify_enter(seat, toplevel_surface(t),
 			kb->keycodes, kb->num_keycodes, &kb->modifiers);
 	else
-		wlr_seat_keyboard_notify_enter(seat, t->xdg->base->surface, NULL, 0, NULL);
+		wlr_seat_keyboard_notify_enter(seat, toplevel_surface(t), NULL, 0, NULL);
 	/* After the enter, so the event reports this window as focused */
 	ipc_event_window("focus", t);
 }
@@ -210,4 +212,65 @@ void apply_colors(void) {
 		for (int i = 0; i < 4; i++)
 			wlr_scene_rect_set_color(t->border[i],
 				t == focused ? config.border_active : config.border_inactive);
+}
+
+/* A window appeared: place it, apply rules, tile and focus it */
+void toplevel_mapped(struct bliss_toplevel *t) {
+	struct bliss_output *o = output_focused();
+
+	t->mapped = true;
+	t->output = o;
+	t->workspace = o ? o->workspace : 0;
+	/* New windows take the master slot, like dwm */
+	wl_list_insert(&server.toplevels, &t->link);
+	wl_list_insert(&server.focus_stack, &t->focus_link);
+	wlr_scene_node_set_enabled(&t->scene->node, true);
+
+	/* Floating windows open centred at the size they asked for */
+	struct wlr_box g = toplevel_geometry(t);
+	int bw = config.border;
+	t->float_geom = (struct wlr_box){
+		.width = g.width + 2 * bw,
+		.height = g.height + 2 * bw,
+	};
+	if (o) {
+		t->float_geom.x = o->usable.x + (o->usable.width - t->float_geom.width) / 2;
+		t->float_geom.y = o->usable.y + (o->usable.height - t->float_geom.height) / 2;
+	}
+
+	/* Rules get the last word over what the client asked for */
+	t->floating = toplevel_wants_floating(t);
+	t->fullscreen = toplevel_wants_fullscreen(t);
+	apply_rules(t);
+	bool floating = t->floating, fullscreen = t->fullscreen;
+	t->floating = t->fullscreen = false;
+	if (floating)
+		toplevel_set_floating(t, true);
+	if (fullscreen)
+		toplevel_set_fullscreen(t, true);
+
+	arrange(o);
+	ipc_event_window("window_open", t);
+	/* A rule may have sent it to a workspace that isn't showing */
+	if (toplevel_visible(t))
+		focus(t);
+}
+
+void toplevel_unmapped(struct bliss_toplevel *t) {
+	bool was_focused = focused_toplevel() == t;
+
+	if (server.grabbed == t) {
+		server.cursor_mode = CURSOR_PASSTHROUGH;
+		server.grabbed = NULL;
+	}
+	t->mapped = false;
+	wl_list_remove(&t->link);
+	wl_list_remove(&t->focus_link);
+	wlr_scene_node_set_enabled(&t->scene->node, false);
+
+	ipc_event_window("window_close", t);
+	arrange(t->output);
+	if (was_focused)
+		focus(focus_top(t->output));
+	pointer_refocus();
 }

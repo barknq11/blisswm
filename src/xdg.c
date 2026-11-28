@@ -30,15 +30,6 @@ struct bliss_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
 	return owner && kind == KIND_TOPLEVEL ? owner : NULL;
 }
 
-static bool wants_floating(struct bliss_toplevel *t) {
-	struct wlr_xdg_toplevel_state *s = &t->xdg->current;
-	if (t->xdg->parent)
-		return true;
-	/* Fixed-size windows (dialogs, splash screens) don't tile well */
-	return s->min_width > 0 && s->min_height > 0 &&
-		s->min_width == s->max_width && s->min_height == s->max_height;
-}
-
 static void set_decoration_mode(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, set_decoration_mode);
 	if (t->xdg->base->initialized)
@@ -88,67 +79,12 @@ static void toplevel_commit(struct wl_listener *listener, void *data) {
 
 static void toplevel_map(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, map);
-	struct bliss_output *o = output_focused();
-
-	t->mapped = true;
-	t->output = o;
-	t->workspace = o ? o->workspace : 0;
-	/* New windows take the master slot, like dwm */
-	wl_list_insert(&server.toplevels, &t->link);
-	wl_list_insert(&server.focus_stack, &t->focus_link);
-	wlr_scene_node_set_enabled(&t->scene->node, true);
-
-	/* Floating windows open centred at the size they asked for */
-	struct wlr_box *g = &t->xdg->base->geometry;
-	int bw = config.border;
-	t->float_geom = (struct wlr_box){
-		.width = g->width + 2 * bw,
-		.height = g->height + 2 * bw,
-	};
-	if (o) {
-		t->float_geom.x = o->usable.x + (o->usable.width - t->float_geom.width) / 2;
-		t->float_geom.y = o->usable.y + (o->usable.height - t->float_geom.height) / 2;
-	}
-
-	/* Rules get the last word over what the client asked for */
-	bool floating = wants_floating(t);
-	bool fullscreen = t->xdg->requested.fullscreen;
-	t->floating = floating;
-	t->fullscreen = fullscreen;
-	apply_rules(t);
-	floating = t->floating;
-	fullscreen = t->fullscreen;
-	t->floating = t->fullscreen = false;
-	if (floating)
-		toplevel_set_floating(t, true);
-	if (fullscreen)
-		toplevel_set_fullscreen(t, true);
-
-	arrange(o);
-	ipc_event_window("window_open", t);
-	/* A rule may have sent it to a workspace that isn't showing */
-	if (toplevel_visible(t))
-		focus(t);
+	toplevel_mapped(t);
 }
 
 static void toplevel_unmap(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, unmap);
-	bool was_focused = focused_toplevel() == t;
-
-	if (server.grabbed == t) {
-		server.cursor_mode = CURSOR_PASSTHROUGH;
-		server.grabbed = NULL;
-	}
-	t->mapped = false;
-	wl_list_remove(&t->link);
-	wl_list_remove(&t->focus_link);
-	wlr_scene_node_set_enabled(&t->scene->node, false);
-
-	ipc_event_window("window_close", t);
-	arrange(t->output);
-	if (was_focused)
-		focus(focus_top(t->output));
-	pointer_refocus();
+	toplevel_unmapped(t);
 }
 
 static void toplevel_set_title(struct wl_listener *listener, void *data) {

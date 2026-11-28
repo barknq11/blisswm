@@ -281,8 +281,14 @@ static void process_move(void) {
 	struct bliss_toplevel *t = server.grabbed;
 	t->geom.x = t->float_geom.x = server.cursor->x - server.grab_x;
 	t->geom.y = t->float_geom.y = server.cursor->y - server.grab_y;
-	/* Only the position changes, so skip the configure round trip */
+	/* Only the position changes, so skip the configure round trip... */
 	wlr_scene_node_set_position(&t->scene->node, t->geom.x, t->geom.y);
+	/* ...except X11, which places its menus from where it thinks it is */
+	if (t->x11) {
+		int bw = config.border;
+		toplevel_configure(t, t->geom.x + bw, t->geom.y + bw,
+			t->geom.width - 2 * bw, t->geom.height - 2 * bw);
+	}
 
 	struct bliss_output *o = output_at(server.cursor->x, server.cursor->y);
 	if (o && o != t->output) {

@@ -106,7 +106,7 @@ static bool cmd_spawn(struct cmd_ctx *ctx) {
 static bool cmd_close(struct cmd_ctx *ctx) {
 	struct bliss_toplevel *t = focused_toplevel();
 	if (t)
-		wlr_xdg_toplevel_send_close(t->xdg);
+		toplevel_close(t);
 	return true;
 }
 
@@ -292,13 +292,14 @@ static bool cmd_quit(struct cmd_ctx *ctx) {
 
 void json_window(struct strbuf *sb, struct bliss_toplevel *t) {
 	sb_printf(sb, "{\"id\":%u,\"app_id\":", t->id);
-	sb_json_str(sb, t->xdg->app_id);
+	sb_json_str(sb, toplevel_app_id(t));
 	sb_puts(sb, ",\"title\":");
-	sb_json_str(sb, t->xdg->title);
+	sb_json_str(sb, toplevel_title(t));
 	sb_printf(sb, ",\"workspace\":%d,\"output\":", t->workspace + 1);
 	sb_json_str(sb, t->output ? t->output->wlr_output->name : NULL);
-	sb_printf(sb, ",\"floating\":%s,\"fullscreen\":%s,\"focused\":%s,"
+	sb_printf(sb, ",\"xwayland\":%s,\"floating\":%s,\"fullscreen\":%s,\"focused\":%s,"
 		"\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d}",
+		t->x11 ? "true" : "false",
 		t->floating ? "true" : "false", t->fullscreen ? "true" : "false",
 		focused_toplevel() == t ? "true" : "false",
 		t->geom.x, t->geom.y, t->geom.width, t->geom.height);

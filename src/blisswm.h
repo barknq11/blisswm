@@ -18,6 +18,7 @@
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/box.h>
+#include <wlr/xwayland/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
 
 #define NUM_WORKSPACES 9
@@ -70,11 +71,16 @@ struct bliss_toplevel {
 	enum node_kind kind;
 	struct wl_list link;       /* server.toplevels, tiling order */
 	struct wl_list focus_link; /* server.focus_stack, most recent first */
-	struct wlr_xdg_toplevel *xdg;
+	bool x11;
+	bool unmanaged; /* X11 override-redirect: menus, tooltips, drag icons */
+	union {
+		struct wlr_xdg_toplevel *xdg;
+		struct wlr_xwayland_surface *xwayland;
+	};
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 
 	struct wlr_scene_tree *scene;   /* container: borders + surface */
-	struct wlr_scene_tree *surface; /* xdg surface tree */
+	struct wlr_scene_tree *surface; /* client surface tree; NULL while an X11 window is unmapped */
 	struct wlr_scene_rect *border[4];
 
 	struct wlr_box geom; /* outer box including border, layout coords */
@@ -96,6 +102,11 @@ struct bliss_toplevel {
 	struct wl_listener set_app_id;
 	struct wl_listener set_decoration_mode;
 	struct wl_listener destroy_decoration;
+	/* X11 only */
+	struct wl_listener associate;
+	struct wl_listener dissociate;
+	struct wl_listener request_configure;
+	struct wl_listener request_activate;
 };
 
 struct bliss_layer {
@@ -149,6 +160,7 @@ struct bliss_server {
 	struct wl_list outputs;
 
 	struct wlr_xdg_shell *xdg_shell;
+	struct wlr_xwayland *xwayland;
 	struct wl_list toplevels;
 	struct wl_list focus_stack;
 
@@ -173,6 +185,8 @@ struct bliss_server {
 	struct wl_listener new_xdg_popup;
 	struct wl_listener new_decoration;
 	struct wl_listener new_layer_surface;
+	struct wl_listener xwayland_ready;
+	struct wl_listener new_xwayland_surface;
 	struct wl_listener cursor_motion;
 	struct wl_listener cursor_motion_absolute;
 	struct wl_listener cursor_button;
@@ -298,6 +312,22 @@ struct bliss_toplevel *toplevel_from_node(struct wlr_scene_node *node);
 void *owner_from_node(struct wlr_scene_node *node, enum node_kind *kind);
 void popup_create(struct wlr_xdg_popup *xdg_popup, struct wlr_scene_tree *parent);
 
+/* client.c: the same operations for xdg and X11 windows */
+struct wlr_surface *toplevel_surface(struct bliss_toplevel *t);
+const char *toplevel_app_id(struct bliss_toplevel *t);
+const char *toplevel_title(struct bliss_toplevel *t);
+struct wlr_box toplevel_geometry(struct bliss_toplevel *t);
+void toplevel_configure(struct bliss_toplevel *t, int x, int y, int width, int height);
+void toplevel_set_activated(struct bliss_toplevel *t, bool activated);
+void toplevel_send_fullscreen(struct bliss_toplevel *t, bool fullscreen);
+void toplevel_close(struct bliss_toplevel *t);
+bool toplevel_wants_floating(struct bliss_toplevel *t);
+bool toplevel_wants_fullscreen(struct bliss_toplevel *t);
+
+/* xwayland.c */
+void xwayland_init(void);
+void xwayland_finish(void);
+
 /* layer.c */
 void layer_new_surface(struct wl_listener *listener, void *data);
 void arrange_layers(struct bliss_output *o);
@@ -327,6 +357,8 @@ void arrange(struct bliss_output *o);
 void arrange_all(void);
 void apply_colors(void);
 void apply_rules(struct bliss_toplevel *t);
+void toplevel_mapped(struct bliss_toplevel *t);
+void toplevel_unmapped(struct bliss_toplevel *t);
 
 /* commands.c */
 bool handle_keybinding(uint32_t mods, xkb_keysym_t sym);
