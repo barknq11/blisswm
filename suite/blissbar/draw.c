@@ -1,0 +1,282 @@
+#define _POSIX_C_SOURCE 200809L
+#include <pango/pangocairo.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include "../common/ipc.h"
+#include "bar.h"
+
+/* Layout: square workspace cells on the left; network, volume and clock on
+ * the right. Everything you can point at lights up under the pointer. */
+
+#define TEXT_FONT "JetBrainsMono Nerd Font 10"
+#define ICON_FONT "Material Symbols Outlined 15"
+#define PAD 12      /* inside each right-hand module */
+#define ICON_GAP 6  /* between an icon and its text */
+
+/* Material Symbols code points */
+#define ICON_VOLUME_UP   ""
+#define ICON_VOLUME_DOWN ""
+#define ICON_VOLUME_MUTE ""
+#define ICON_VOLUME_OFF  ""
+#define ICON_LAN         ""
+#define ICON_WIFI        ""
+#define ICON_OFFLINE     ""
+#define ICON_SCHEDULE    ""
+#define ICON_CALENDAR    ""
+
+static PangoFontDescription *text_font, *icon_font;
+
+static void set_color(cairo_t *cr, struct color c) {
+	cairo_set_source_rgb(cr, c.r, c.g, c.b);
+}
+
+/* Draw text vertically centred at x (or only measure it); returns its width */
+static int text(cairo_t *cr, PangoFontDescription *font, const char *s,
+		double x, struct color c, bool draw) {
+	PangoLayout *layout = pango_cairo_create_layout(cr);
+	pango_layout_set_font_description(layout, font);
+	pango_layout_set_text(layout, s, -1);
+	PangoRectangle ink, logical;
+	pango_layout_get_pixel_extents(layout, &ink, &logical);
+	if (draw) {
+		set_color(cr, c);
+		/* Centre on the ink for icons (their line box is tall), on the
+		 * line box for text so baselines agree */
+		double y = font == icon_font
+			? (BAR_HEIGHT - ink.height) / 2.0 - ink.y
+			: (BAR_HEIGHT - logical.height) / 2.0;
+		cairo_move_to(cr, x, y);
+		pango_cairo_show_layout(cr, layout);
+	}
+	g_object_unref(layout);
+	return logical.width;
+}
+
+static void add_hit(struct bar_output *o, int x, int width, enum module m, int index) {
+	if (o->nhits < MAX_HITS)
+		o->hits[o->nhits++] = (struct hit){x, width, m, index};
+}
+
+static bool hovered(struct bar_output *o, enum module m, int index) {
+	return bar.pointer_output == o && bar.hover_module == m && bar.hover_index == index;
+}
+
+/* An icon and a label in a padded block, right-aligned so it ends at
+ * `right`. Returns where the block starts. */
+static int module(struct bar_output *o, cairo_t *cr, int right, enum module m,
+		const char *icon, const char *label, struct color fg) {
+	int iw = text(cr, icon_font, icon, 0, fg, false);
+	int lw = label ? text(cr, text_font, label, 0, fg, false) : 0;
+	int width = PAD + iw + (label ? ICON_GAP + lw : 0) + PAD;
+	int x = right - width;
+
+	if (hovered(o, m, 0)) {
+		set_color(cr, bar.theme.surface);
+		cairo_rectangle(cr, x, 0, width, BAR_HEIGHT);
+		cairo_fill(cr);
+	}
+	text(cr, icon_font, icon, x + PAD, hovered(o, m, 0) ? bar.theme.accent : fg, true);
+	if (label)
+		text(cr, text_font, label, x + PAD + iw + ICON_GAP, fg, true);
+	add_hit(o, x, width, m, 0);
+	return x;
+}
+
+static struct workspace *screen_workspaces(struct bar_output *o) {
+	for (int i = 0; i < bar.nscreens; i++)
+		if (o->name && !strcmp(bar.screens[i].output, o->name))
+			return bar.screens[i].ws;
+	/* Unknown name (older compositor): use the first screen */
+	return bar.nscreens > 0 ? bar.screens[0].ws : NULL;
+}
+
+static void draw_workspaces(struct bar_output *o, cairo_t *cr) {
+	struct workspace *ws = screen_workspaces(o);
+	if (!ws)
+		return;
+	for (int i = 0; i < MAX_WORKSPACES; i++) {
+		int x = i * BAR_HEIGHT;
+		struct color fg = ws[i].windows ? bar.theme.text : bar.theme.muted;
+		if (ws[i].active) {
+			set_color(cr, bar.theme.accent);
+			cairo_rectangle(cr, x, 0, BAR_HEIGHT, BAR_HEIGHT);
+			cairo_fill(cr);
+			fg = bar.theme.bg;
+		} else if (hovered(o, MOD_WORKSPACE, i + 1)) {
+			set_color(cr, bar.theme.surface);
+			cairo_rectangle(cr, x, 0, BAR_HEIGHT, BAR_HEIGHT);
+			cairo_fill(cr);
+		}
+		if (ws[i].windows && !ws[i].active) {
+			/* A small square marks workspaces with windows on them */
+			set_color(cr, bar.theme.accent);
+			cairo_rectangle(cr, x + BAR_HEIGHT / 2.0 - 3, BAR_HEIGHT - 5, 6, 2);
+			cairo_fill(cr);
+		}
+		char num[12];
+		snprintf(num, sizeof(num), "%d", i + 1);
+		int w = text(cr, text_font, num, 0, fg, false);
+		text(cr, text_font, num, x + (BAR_HEIGHT - w) / 2.0, fg, true);
+		add_hit(o, x, BAR_HEIGHT, MOD_WORKSPACE, i + 1);
+	}
+}
+
+static int draw_clock(struct bar_output *o, cairo_t *cr, int right) {
+	time_t now = time(NULL);
+	struct tm tm;
+	localtime_r(&now, &tm);
+	char buf[64];
+	strftime(buf, sizeof(buf), bar.clock_show_date ? "%a %d %b" : "%H:%M", &tm);
+	return module(o, cr, right, MOD_CLOCK,
+		bar.clock_show_date ? ICON_CALENDAR : ICON_SCHEDULE, buf, bar.theme.text);
+}
+
+static int draw_volume(struct bar_output *o, cairo_t *cr, int right) {
+	if (!bar.audio_ok)
+		return right;
+	char buf[16];
+	if (bar.muted)
+		return module(o, cr, right, MOD_VOLUME, ICON_VOLUME_OFF, "mute", bar.theme.muted);
+	snprintf(buf, sizeof(buf), "%d%%", bar.volume);
+	const char *icon = bar.volume == 0 ? ICON_VOLUME_MUTE :
+		bar.volume < 50 ? ICON_VOLUME_DOWN : ICON_VOLUME_UP;
+	return module(o, cr, right, MOD_VOLUME, icon, buf, bar.theme.text);
+}
+
+static int draw_network(struct bar_output *o, cairo_t *cr, int right) {
+	if (!bar.net_up)
+		return module(o, cr, right, MOD_NETWORK, ICON_OFFLINE, "offline", bar.theme.muted);
+	const char *label = bar.net_show_ip && bar.net_ip[0] ? bar.net_ip :
+		bar.net_wifi ? (bar.net_ssid[0] ? bar.net_ssid : "wi-fi") : "wired";
+	return module(o, cr, right, MOD_NETWORK, bar.net_wifi ? ICON_WIFI : ICON_LAN,
+		label, bar.theme.text);
+}
+
+/* Tray icons in square cells, like the workspaces; a line under one that
+ * wants attention */
+static int draw_tray(struct bar_output *o, cairo_t *cr, int right) {
+	int px = TRAY_ICON_SIZE * o->scale;
+	for (int i = tray_count - 1; i >= 0; i--) {
+		struct tray_item *it = &tray_items[i];
+		if (!it->loaded || it->status == TRAY_PASSIVE)
+			continue;
+		cairo_surface_t *icon = tray_icon(it, px);
+		if (!icon)
+			continue;
+		right -= BAR_HEIGHT;
+		if (hovered(o, MOD_TRAY, i)) {
+			set_color(cr, bar.theme.surface);
+			cairo_rectangle(cr, right, 0, BAR_HEIGHT, BAR_HEIGHT);
+			cairo_fill(cr);
+		}
+		double at = (BAR_HEIGHT - TRAY_ICON_SIZE) / 2.0;
+		cairo_save(cr);
+		cairo_translate(cr, right + at, at);
+		cairo_scale(cr, 1.0 / o->scale, 1.0 / o->scale);
+		cairo_set_source_surface(cr, icon, 0, 0);
+		cairo_paint(cr);
+		cairo_restore(cr);
+		if (it->status == TRAY_ATTENTION) {
+			set_color(cr, bar.theme.urgent);
+			cairo_rectangle(cr, right + BAR_HEIGHT / 2.0 - 3, BAR_HEIGHT - 5, 6, 2);
+			cairo_fill(cr);
+		}
+		add_hit(o, right, BAR_HEIGHT, MOD_TRAY, i);
+	}
+	return right;
+}
+
+void draw_output(struct bar_output *o, cairo_t *cr) {
+	if (!text_font) {
+		text_font = pango_font_description_from_string(TEXT_FONT);
+		icon_font = pango_font_description_from_string(ICON_FONT);
+	}
+	o->nhits = 0;
+
+	set_color(cr, bar.theme.bg);
+	cairo_paint(cr);
+	/* A hairline under the bar, in the same colour as inactive borders */
+	set_color(cr, bar.theme.border);
+	cairo_rectangle(cr, 0, BAR_HEIGHT - 1, o->width, 1);
+	cairo_fill(cr);
+
+	draw_workspaces(o, cr);
+	int right = o->width;
+	right = draw_clock(o, cr, right);
+	right = draw_volume(o, cr, right);
+	right = draw_network(o, cr, right);
+	draw_tray(o, cr, right - 4);
+}
+
+/* ---- pointer actions ---- */
+
+void hit_click(enum module m, int index, uint32_t button) {
+	enum { LEFT = 0x110, RIGHT = 0x111, MIDDLE = 0x112 };
+	char cmd[32];
+	switch (m) {
+	case MOD_WORKSPACE:
+		snprintf(cmd, sizeof(cmd), "workspace %d", index);
+		bliss_command(cmd);
+		break;
+	case MOD_VOLUME:
+		if (button == RIGHT)
+			spawn((const char *const[]){"pavucontrol", NULL});
+		else
+			audio_toggle_mute();
+		break;
+	case MOD_NETWORK:
+		if (button == RIGHT)
+			spawn((const char *const[]){"nm-connection-editor", NULL});
+		else {
+			bar.net_show_ip = !bar.net_show_ip;
+			bar_redraw();
+		}
+		break;
+	case MOD_CLOCK:
+		bar.clock_show_date = !bar.clock_show_date;
+		bar_redraw();
+		break;
+	case MOD_TRAY:
+		if (index < tray_count && bar.pointer_output) {
+			struct bar_output *o = bar.pointer_output;
+			int cell_x = 0;
+			for (int i = 0; i < o->nhits; i++)
+				if (o->hits[i].module == MOD_TRAY && o->hits[i].index == index)
+					cell_x = o->hits[i].x;
+			tray_activate(&tray_items[index], o, cell_x, button);
+		}
+		break;
+	case MOD_NONE:
+		break;
+	}
+}
+
+/* steps > 0 is the wheel turned down (towards you) */
+void hit_scroll(enum module m, int index, int steps) {
+	switch (m) {
+	case MOD_WORKSPACE:
+		for (int i = 0; i < (steps > 0 ? steps : -steps); i++)
+			bliss_command(steps > 0 ? "workspace next" : "workspace prev");
+		break;
+	case MOD_VOLUME:
+		if (bar.audio_ok)
+			audio_set_volume(bar.volume - 5 * steps);
+		break;
+	case MOD_NETWORK:
+		bar.net_show_ip = !bar.net_show_ip;
+		bar_redraw();
+		break;
+	case MOD_CLOCK:
+		bar.clock_show_date = !bar.clock_show_date;
+		bar_redraw();
+		break;
+	case MOD_TRAY:
+		if (index < tray_count)
+			tray_scroll(&tray_items[index], steps);
+		break;
+	case MOD_NONE:
+		break;
+	}
+}

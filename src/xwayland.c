@@ -154,6 +154,7 @@ static void new_x11_surface(struct wl_listener *listener, void *data) {
 		return;
 	static uint32_t next_id = 1u << 31; /* apart from xdg ids */
 	t->kind = KIND_TOPLEVEL;
+	t->cfact = 1.0f;
 	t->x11 = true;
 	t->xwayland = x;
 	t->id = next_id++;
@@ -168,6 +169,7 @@ static void new_x11_surface(struct wl_listener *listener, void *data) {
 		if (t->unmanaged)
 			wlr_scene_node_set_enabled(&t->border[i]->node, false);
 	}
+	effects_toplevel_create(t);
 
 	t->destroy.notify = x11_destroy;
 	wl_signal_add(&x->events.destroy, &t->destroy);

@@ -141,6 +141,8 @@ static void layer_commit(struct wl_listener *listener, void *data) {
 			server.layers[scene_layer(ls->current.layer)]);
 	if (ls->current.committed)
 		arrange_layers(l->output);
+	if (l->mapped)
+		effects_layer_update(l);
 }
 
 static void layer_new_popup(struct wl_listener *listener, void *data) {
@@ -189,6 +191,7 @@ void layer_new_surface(struct wl_listener *listener, void *data) {
 
 	l->scene = wlr_scene_layer_surface_v1_create(server.layers[scene_layer(ls->pending.layer)], ls);
 	l->scene->tree->node.data = l;
+	effects_layer_create(l);
 	l->popups = wlr_scene_tree_create(server.layers[LAYER_POPUP]);
 	l->popups->node.data = l;
 

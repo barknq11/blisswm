@@ -13,6 +13,7 @@ static void output_update_geometry(struct bliss_output *o) {
 	wlr_scene_rect_set_size(o->background, o->box.width, o->box.height);
 	wlr_scene_node_set_position(&o->lock_bg->node, o->box.x, o->box.y);
 	wlr_scene_rect_set_size(o->lock_bg, o->box.width, o->box.height);
+	effects_output_update(o);
 	arrange_layers(o);
 	arrange(o);
 }
@@ -61,6 +62,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&o->link);
 	wlr_scene_node_destroy(&o->background->node);
 	wlr_scene_node_destroy(&o->lock_bg->node);
+	wlr_scene_node_destroy(&o->blur->node);
 
 	/* Hand orphaned windows to whatever output is left */
 	struct bliss_output *fallback = wl_list_empty(&server.outputs) ? NULL :
@@ -74,6 +76,13 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 		}
 	}
 	free(o);
+
+	/* Nested, our last window was closed: nothing left to show, so quit
+	 * instead of lingering invisibly (and holding up the host's logout) */
+	if (server.nested && !fallback) {
+		wl_display_terminate(server.display);
+		return;
+	}
 	arrange_all();
 	focus(focus_top(output_focused()));
 }
@@ -139,6 +148,7 @@ void output_new(struct wl_listener *listener, void *data) {
 	}
 
 	o->background = wlr_scene_rect_create(server.layers[LAYER_BG], 0, 0, config.background);
+	effects_output_create(o);
 	lock_output_added(o);
 
 	struct wlr_output_layout_output *l_output =

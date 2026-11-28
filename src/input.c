@@ -243,16 +243,78 @@ void pointer_refocus(void) {
 	}
 }
 
+/* The tiled windows directly above and below t in its column */
+static void tile_column_neighbours(struct bliss_toplevel *t,
+		struct bliss_toplevel **prev, struct bliss_toplevel **next) {
+	*prev = *next = NULL;
+	struct bliss_output *o = t->output;
+	if (!o)
+		return;
+	int ti = -1, i = 0;
+	struct bliss_toplevel *it, *last = NULL;
+	wl_list_for_each(it, &server.toplevels, link) {
+		if (it->output != o || it->floating || it->fullscreen || !toplevel_visible(it))
+			continue;
+		if (it == t) {
+			ti = i;
+			/* Same column only: master rows and stack rows don't share edges */
+			if (last && (i - 1 < o->nmaster) == (i < o->nmaster))
+				*prev = last;
+		} else if (ti >= 0 && i == ti + 1) {
+			if ((i < o->nmaster) == (ti < o->nmaster))
+				*next = it;
+			return;
+		}
+		last = it;
+		i++;
+	}
+}
+
 void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t edges) {
 	if (t->fullscreen)
 		return;
-	if (!t->floating) {
-		/* Grabbing a tiled window pops it out where it is */
-		t->float_geom = t->geom;
-		toplevel_set_floating(t, true);
-	}
 	focus(t);
 	server.grabbed = t;
+
+	/* Tiled windows stay tiled: a move drags them to another slot, a
+	 * resize drags the master/stack split */
+	if (!t->floating) {
+		server.grab_x = server.cursor->x - t->geom.x;
+		server.grab_y = server.cursor->y - t->geom.y;
+		if (mode == CURSOR_MOVE) {
+			server.cursor_mode = CURSOR_TILE_MOVE;
+			/* Above the other tiles while it follows the cursor */
+			wlr_scene_node_reparent(&t->scene->node, server.layers[LAYER_FLOAT]);
+			wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "grabbing");
+		} else {
+			server.cursor_mode = CURSOR_TILE_RESIZE;
+			server.grab_x = server.cursor->x;
+			server.grab_y = server.cursor->y;
+			server.grab_mfact = t->output ? t->output->mfact : config.mfact;
+			/* Vertically, move the row edge nearest the cursor: the one
+			 * below if grabbed in the lower half, else the one above */
+			bool lower = server.cursor->y > t->geom.y + t->geom.height / 2.0;
+			struct bliss_toplevel *prev, *next;
+			tile_column_neighbours(t, &prev, &next);
+			server.grab_above = lower ? t : prev;
+			server.grab_below = lower ? next : t;
+			if (!server.grab_above || !server.grab_below) {
+				/* Edge of the column: use the other side instead */
+				server.grab_above = lower ? prev : t;
+				server.grab_below = lower ? t : next;
+			}
+			if (server.grab_above && server.grab_below) {
+				server.grab_above_height = server.grab_above->geom.height;
+				server.grab_pair_height = server.grab_above->geom.height +
+					server.grab_below->geom.height;
+			} else {
+				server.grab_above = server.grab_below = NULL; /* alone */
+			}
+			wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "all-scroll");
+		}
+		wlr_seat_pointer_clear_focus(server.seat);
+		return;
+	}
 	server.cursor_mode = mode;
 	server.grab_box = t->geom;
 
@@ -273,6 +335,12 @@ void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t
 }
 
 static void end_interactive(void) {
+	struct bliss_toplevel *t = server.grabbed;
+	if (server.cursor_mode == CURSOR_TILE_MOVE && t && !t->floating) {
+		/* Drop it into the slot it was dragged to */
+		wlr_scene_node_reparent(&t->scene->node, server.layers[LAYER_TILE]);
+		arrange(t->output);
+	}
 	server.cursor_mode = CURSOR_PASSTHROUGH;
 	server.grabbed = NULL;
 	set_default_cursor();
@@ -321,13 +389,100 @@ static void process_resize(void) {
 	toplevel_resize(t, t->float_geom);
 }
 
+/* The tiled window whose slot is under the cursor, other than the one being
+ * dragged (which is drawn under the cursor itself) */
+static struct bliss_toplevel *tile_at(struct bliss_output *o, double x, double y,
+		struct bliss_toplevel *skip) {
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link) {
+		if (t == skip || t->output != o || t->floating || t->fullscreen ||
+				!toplevel_visible(t))
+			continue;
+		if (wlr_box_contains_point(&t->geom, x, y))
+			return t;
+	}
+	return NULL;
+}
+
+static void process_tile_move(void) {
+	struct bliss_toplevel *t = server.grabbed;
+	double cx = server.cursor->x, cy = server.cursor->y;
+	struct bliss_output *o = output_at(cx, cy);
+
+	if (o && o != t->output) {
+		/* Carried to another monitor: tile it there */
+		struct bliss_output *old = t->output;
+		t->output = o;
+		t->workspace = o->workspace;
+		arrange(old);
+		arrange(o);
+	} else if (o) {
+		/* Over another window's slot: trade places, so the layout shows
+		 * where it will land as you drag */
+		struct bliss_toplevel *target = tile_at(o, cx, cy, t);
+		if (target) {
+			list_swap(&t->link, &target->link);
+			arrange(o);
+		}
+	}
+	/* arrange() put it back in its slot; keep it under the cursor */
+	wlr_scene_node_set_position(&t->scene->node,
+		cx - server.grab_x, cy - server.grab_y);
+}
+
+static void process_tile_resize(void) {
+	struct bliss_output *o = server.grabbed->output;
+	if (!o)
+		return;
+	int area = o->usable.width - 2 * config.gaps_outer - config.gaps_inner;
+	if (area <= 0)
+		return;
+	bool changed = false;
+
+	/* Sideways: the master/stack split */
+	float mfact = server.grab_mfact + (server.cursor->x - server.grab_x) / area;
+	mfact = mfact < 0.1f ? 0.1f : mfact > 0.9f ? 0.9f : mfact;
+	if (mfact != o->mfact) {
+		o->mfact = mfact;
+		changed = true;
+	}
+
+	/* Up and down: the row edge between two windows of a column. Their
+	 * heights follow their weights, so trade weight between the pair. */
+	struct bliss_toplevel *a = server.grab_above, *b = server.grab_below;
+	if (a && b && server.grab_pair_height > 0) {
+		int min = 2 * config.border + 40;
+		int pair = server.grab_pair_height;
+		int h = server.grab_above_height + (int)(server.cursor->y - server.grab_y);
+		h = h < min ? min : h > pair - min ? pair - min : h;
+		float sum = a->cfact + b->cfact;
+		float fa = sum * h / pair;
+		if (fa != a->cfact) {
+			a->cfact = fa;
+			b->cfact = sum - fa;
+			changed = true;
+		}
+	}
+	if (changed)
+		arrange(o);
+}
+
 static void process_motion(uint32_t time, bool real_motion) {
-	if (server.cursor_mode == CURSOR_MOVE) {
+	switch (server.cursor_mode) {
+	case CURSOR_MOVE:
 		process_move();
 		return;
-	} else if (server.cursor_mode == CURSOR_RESIZE) {
+	case CURSOR_RESIZE:
 		process_resize();
 		return;
+	case CURSOR_TILE_MOVE:
+		process_tile_move();
+		return;
+	case CURSOR_TILE_RESIZE:
+		process_tile_resize();
+		return;
+	case CURSOR_PASSTHROUGH:
+		break;
 	}
 
 	double sx, sy;

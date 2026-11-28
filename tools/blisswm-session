@@ -1,0 +1,36 @@
+#!/bin/sh
+# Start blisswm as a full session (from a login manager or a TTY).
+# Sets up the environment apps expect on Wayland and NVIDIA, and keeps a log.
+
+export XDG_CURRENT_DESKTOP=blisswm
+export XDG_SESSION_DESKTOP=blisswm
+export XDG_SESSION_TYPE=wayland
+
+# Toolkits: prefer Wayland, fall back to X11 where an app can't
+export QT_QPA_PLATFORM="wayland;xcb"
+export GDK_BACKEND="wayland,x11"
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export MOZ_ENABLE_WAYLAND=1
+# Square corners: let blisswm draw borders instead of Qt
+export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+
+# NVIDIA: GBM buffers, GLX through the NVIDIA vendor library, and VA-API
+# hardware video decoding (nvidia-vaapi-driver) for browsers
+if [ -e /proc/driver/nvidia/version ]; then
+	export GBM_BACKEND=nvidia-drm
+	export __GLX_VENDOR_LIBRARY_NAME=nvidia
+	export LIBVA_DRIVER_NAME=nvidia
+	export NVD_BACKEND=direct
+	# If the cursor ever flickers or vanishes, uncomment:
+	# export WLR_NO_HARDWARE_CURSORS=1
+fi
+
+# Keep the last two logs: ~/.local/state/blisswm/blisswm.log (and .old)
+state="${XDG_STATE_HOME:-$HOME/.local/state}/blisswm"
+mkdir -p "$state"
+[ -f "$state/blisswm.log" ] && mv -f "$state/blisswm.log" "$state/blisswm.log.old"
+
+# Anything in ~/.config/blisswm/env is sourced last, to override the above
+[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/blisswm/env" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/blisswm/env"
+
+exec @BINDIR@/blisswm "$@" > "$state/blisswm.log" 2>&1

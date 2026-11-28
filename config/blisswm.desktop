@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=blisswm
+Comment=Minimal dynamic tiling Wayland compositor
+Exec=@BINDIR@/blisswm-session
+Type=Application
+DesktopNames=blisswm

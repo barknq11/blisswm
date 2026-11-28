@@ -4,7 +4,7 @@ bool toplevel_visible(struct bliss_toplevel *t) {
 	return t->mapped && t->output && t->workspace == t->output->workspace;
 }
 
-static int toplevel_border(struct bliss_toplevel *t) {
+int toplevel_border(struct bliss_toplevel *t) {
 	return t->fullscreen ? 0 : config.border;
 }
 
@@ -15,7 +15,9 @@ void toplevel_update_surface(struct bliss_toplevel *t) {
 		return;
 	int bw = toplevel_border(t);
 	struct wlr_box g = toplevel_geometry(t);
-	wlr_scene_node_set_position(&t->surface->node, bw - g.x, bw - g.y);
+	/* The xdg scene tree already offsets its surface by -g.x, -g.y, so
+	 * the window geometry's corner lands on the node's position */
+	wlr_scene_node_set_position(&t->surface->node, bw, bw);
 	struct wlr_box clip = {
 		.x = g.x,
 		.y = g.y,
@@ -44,6 +46,7 @@ void toplevel_resize(struct bliss_toplevel *t, struct wlr_box box) {
 	wlr_scene_node_set_position(&t->border[3]->node, box.width - bw, bw);
 
 	toplevel_update_surface(t);
+	effects_toplevel_update(t);
 	toplevel_configure(t, box.x + bw, box.y + bw, box.width - 2 * bw, box.height - 2 * bw);
 }
 
@@ -81,6 +84,19 @@ static void tile(struct bliss_output *o) {
 			n++;
 	if (n == 0)
 		return;
+	int nmaster = o->nmaster < n ? o->nmaster : n;
+
+	/* Each column shares its height by the windows' weights (cfact) */
+	float mweight = 0, sweight = 0;
+	int i = 0;
+	wl_list_for_each(t, &server.toplevels, link) {
+		if (!toplevel_visible(t) || t->output != o || t->floating || t->fullscreen)
+			continue;
+		if (i++ < nmaster)
+			mweight += t->cfact;
+		else
+			sweight += t->cfact;
+	}
 
 	int go = config.gaps_outer, gi = config.gaps_inner;
 	struct wlr_box area = {
@@ -90,25 +106,31 @@ static void tile(struct bliss_output *o) {
 		.height = o->usable.height - 2 * go,
 	};
 
-	int nmaster = o->nmaster < n ? o->nmaster : n;
 	int mw = area.width;
 	if (n > nmaster)
 		mw = nmaster > 0 ? (int)((area.width - gi) * o->mfact) : 0;
 	int sx = mw > 0 ? area.x + mw + gi : area.x;
 	int sw = mw > 0 ? area.width - mw - gi : area.width;
 
-	int i = 0, my = area.y, ty = area.y;
+	/* Each window takes its share of what's left, so rounding never
+	 * leaves a gap at the bottom */
+	int my = area.y, ty = area.y;
+	i = 0;
 	wl_list_for_each(t, &server.toplevels, link) {
 		if (!toplevel_visible(t) || t->output != o || t->floating || t->fullscreen)
 			continue;
 		if (i < nmaster) {
 			int left = nmaster - i;
-			int h = (area.height - (my - area.y) - gi * (left - 1)) / left;
+			int room = area.height - (my - area.y) - gi * (left - 1);
+			int h = left == 1 ? room : (int)(room * t->cfact / mweight);
+			mweight -= t->cfact;
 			toplevel_resize(t, (struct wlr_box){area.x, my, mw, h});
 			my += h + gi;
 		} else {
 			int left = n - i;
-			int h = (area.height - (ty - area.y) - gi * (left - 1)) / left;
+			int room = area.height - (ty - area.y) - gi * (left - 1);
+			int h = left == 1 ? room : (int)(room * t->cfact / sweight);
+			sweight -= t->cfact;
 			toplevel_resize(t, (struct wlr_box){sx, ty, sw, h});
 			ty += h + gi;
 		}
@@ -212,8 +234,10 @@ void focus(struct bliss_toplevel *t) {
 /* Push the current colours onto everything already on screen */
 void apply_colors(void) {
 	struct bliss_output *o;
-	wl_list_for_each(o, &server.outputs, link)
+	wl_list_for_each(o, &server.outputs, link) {
 		wlr_scene_rect_set_color(o->background, config.background);
+		effects_background_changed(o);
+	}
 	struct bliss_toplevel *focused = focused_toplevel(), *t;
 	wl_list_for_each(t, &server.toplevels, link)
 		for (int i = 0; i < 4; i++)
@@ -271,6 +295,9 @@ void toplevel_unmapped(struct bliss_toplevel *t) {
 		server.cursor_mode = CURSOR_PASSTHROUGH;
 		server.grabbed = NULL;
 	}
+	/* A neighbour of a row-edge drag closed: stop moving that edge */
+	if (server.grab_above == t || server.grab_below == t)
+		server.grab_above = server.grab_below = NULL;
 	t->mapped = false;
 	wl_list_remove(&t->link);
 	wl_list_remove(&t->focus_link);

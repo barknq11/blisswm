@@ -1,4 +1,5 @@
 build/
-blisswm
-blissctl
+/blisswm
+/blissctl
 core.*
+/blissbar

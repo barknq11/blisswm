@@ -8,7 +8,7 @@ Square corners, quiet colours, nothing in the way.
 Dependencies (PikaOS / Debian names):
 
 ```
-libwlroots-0.20-dev libscenefx-dev libwayland-dev wayland-protocols libxkbcommon-dev libinput-dev pkgconf
+libwlroots-0.20-dev libscenefx-dev libscenefx-0.5 libwayland-dev wayland-protocols libxkbcommon-dev libinput-dev pkgconf
 ```
 
 ```
@@ -47,6 +47,71 @@ Layer-shell clients work: bars (waybar), launchers (rofi, fuzzel), wallpapers
 (swaybg) and notification daemons (mako). Bars reserve their space, fullscreen
 windows cover them, and launchers keep the keyboard until they close.
 
+## Blur
+
+Transparent windows and bars (kitty with `background_opacity`, rofi, waybar)
+show a frosted blur of the wallpaper behind them, drawn with SceneFX. Only the
+wallpaper and desktop layer are blurred, once, and cached, so it costs almost
+nothing per frame; fullscreen windows skip it entirely. Turn it off with
+`blur off` in `general`.
+
+## The suite: blissbar
+
+`blissbar` is the blisswm bar: square workspace cells on the left, tray icons,
+network, volume and clock on the right, in the colours of the current theme (switching
+theme recolours it at once). It reserves its own space at the top of every
+output. The default config starts it with `exec blissbar`.
+
+Everything on it answers the pointer:
+
+| | Click | Right-click | Wheel |
+|---|---|---|---|
+| Workspaces | go there | | next / previous |
+| Volume | mute | pavucontrol | ±5% |
+| Network | show IP | nm-connection-editor | show IP |
+| Clock | show date | | show date |
+| Tray icon | the app's action (usually show its window); its menu if that's all it has | the app's menu | passed to the app |
+
+It redraws only when something changes: blisswm's IPC for workspaces,
+`pactl subscribe` for volume (PulseAudio or PipeWire), netlink for the
+network, and a timer on the minute for the clock.
+
+The tray speaks StatusNotifierItem (Discord, Steam, Telegram, blueman, nm-applet
+with `--indicator`...). blissbar runs the tray watcher itself when nothing else
+does, so tray apps started after it show up; icons come from the app or from
+your icon theme. Menus that apps describe over dbusmenu (Electron apps like
+Discord, Steam, libappindicator and Qt apps) are drawn by blissbar in the theme:
+square, with submenus opening on hover; clicking anywhere else closes them.
+
+Building it needs `libcairo2-dev libpango1.0-dev librsvg2-dev libsystemd-dev`; icons use Material Symbols Outlined and text
+JetBrainsMono Nerd Font.
+
+## Logging in
+
+```
+make && sudo make install
+```
+
+This installs to `/usr/local` and adds **blisswm** to your login screen
+(`/usr/share/wayland-sessions/blisswm.desktop`). The session runs
+`blisswm-session`, which sets the Wayland and NVIDIA environment, sources
+`~/.config/blisswm/env` if you have one, and logs to
+`~/.local/state/blisswm/blisswm.log` (the previous run's is `blisswm.log.old`).
+`sudo make uninstall` removes it all again.
+
+In a real session `Mod` is **Super**. If something goes wrong:
+**Super+Shift+e** quits back to the login screen, and **Ctrl+Alt+F3** gets
+you a text console where `pkill blisswm` ends it.
+
+A bare blisswm session has no bar, notification daemon or idle manager.
+Start what you use with `exec` lines in the config, for example
+`exec waybar`, `exec mako`, or
+`exec swayidle -w timeout 600 'swaylock -f' before-sleep 'swaylock -f'`.
+
+Chromium-based browsers choose their password store from the desktop name,
+so under blisswm they won't find passwords saved in KWallet from Plasma.
+Start them with `--password-store=kwallet6` to keep using them.
+
 ## Configuration
 
 blisswm reads `~/.config/blisswm/blisswm.conf`. Without one it uses the built-in
@@ -78,7 +143,7 @@ rule title "Steam*"  { workspace 5 }
 | Section | Settings |
 |---|---|
 | `theme NAME` | gruvbox, everforest, catppuccin, or your own |
-| `general { }` | `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing` |
+| `general { }` | `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
@@ -143,7 +208,7 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 
 | Keys | Action |
 |---|---|
-| Mod+Return | Terminal (foot) |
+| Mod+Return | Terminal (kitty) |
 | Mod+d | Launcher (rofi) |
 | Mod+q | Close window |
 | Mod+j / Mod+k | Focus next / previous |
@@ -151,11 +216,12 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 | Mod+Shift+Return | Swap with master |
 | Mod+h / Mod+l | Shrink / grow master area |
 | Mod+i / Mod+o | More / fewer master windows |
-| Mod+Shift+space | Toggle floating |
+| Mod+space, Mod+Shift+space | Toggle floating |
 | Mod+f | Toggle fullscreen |
 | Mod+1..9 | Switch workspace |
 | Mod+Shift+1..9 | Move window to workspace |
-| Mod+drag left / right | Move / resize (makes the window float) |
+| Mod+drag left | Tiled: drag to another slot (windows trade places as you go). Floating: move |
+| Mod+drag right | Tiled: drag the master/stack split. Floating: resize |
 | Mod+Shift+r | Reload config |
 | Mod+Shift+e | Quit |
 | Ctrl+Alt+F1..F12 | Switch VT |

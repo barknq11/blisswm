@@ -1,8 +1,12 @@
 VERSION    = 0.1.0-dev
 PREFIX    ?= /usr/local
+BINDIR    ?= $(PREFIX)/bin
+# SDDM and GDM only look here, whatever the prefix
+WAYLAND_SESSIONS_DIR ?= /usr/share/wayland-sessions
 PKG_CONFIG ?= pkg-config
 
-PKGS = wlroots-0.20 wayland-server xkbcommon libinput xcb xcb-icccm
+# scenefx first: its wlr_scene_* must win over the ones in wlroots
+PKGS = scenefx-0.5 wlroots-0.20 wayland-server xkbcommon libinput xcb xcb-icccm
 
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
@@ -19,7 +23,45 @@ GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: blisswm blissctl
+all: blisswm blissctl blissbar
+
+# ---- the suite ----
+
+SUITE_PKGS = wayland-client cairo pangocairo libsystemd librsvg-2.0
+SUITE_CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O2 -g -Ibuild/suite \
+               $(shell $(PKG_CONFIG) --cflags $(SUITE_PKGS))
+SUITE_LIBS = $(shell $(PKG_CONFIG) --libs $(SUITE_PKGS))
+SUITE_COMMON = suite/common/json.c suite/common/ipc.c
+
+# Client side of the protocols the bar speaks; cursor-shape pulls in the
+# tablet interfaces, and layer-shell the xdg ones
+SUITE_PROTOCOLS = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-v2
+SUITE_PROTO_H = $(SUITE_PROTOCOLS:%=build/suite/%-client-protocol.h)
+SUITE_PROTO_C = $(SUITE_PROTOCOLS:%=build/suite/%-protocol.c)
+
+BLISSBAR_SRCS = $(wildcard suite/blissbar/*.c)
+
+blissbar: $(BLISSBAR_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
+          suite/blissbar/bar.h suite/common/json.h suite/common/ipc.h Makefile
+	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSBAR_SRCS) $(SUITE_COMMON) \
+		$(SUITE_PROTO_C) $(SUITE_LIBS)
+
+build/suite/wlr-layer-shell-unstable-v1.xml: protocols/wlr-layer-shell-unstable-v1.xml | build/suite
+	cp $< $@
+build/suite/xdg-shell.xml: | build/suite
+	cp $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
+build/suite/cursor-shape-v1.xml: | build/suite
+	cp $(WAYLAND_PROTOCOLS)/staging/cursor-shape/cursor-shape-v1.xml $@
+build/suite/tablet-v2.xml: | build/suite
+	cp $(WAYLAND_PROTOCOLS)/stable/tablet/tablet-v2.xml $@
+build/suite/%-client-protocol.h: build/suite/%.xml
+	$(WAYLAND_SCANNER) client-header $< $@
+build/suite/%-protocol.c: build/suite/%.xml
+	$(WAYLAND_SCANNER) private-code $< $@
+build/suite:
+	mkdir -p build/suite
+
+# ---- the compositor ----
 
 blisswm: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
@@ -43,11 +85,19 @@ build:
 	mkdir -p build
 
 clean:
-	rm -rf build blisswm blissctl
+	rm -rf build blisswm blissctl blissbar
 
-install: blisswm blissctl
-	install -Dm755 blisswm $(DESTDIR)$(PREFIX)/bin/blisswm
-	install -Dm755 blissctl $(DESTDIR)$(PREFIX)/bin/blissctl
+install: blisswm blissctl blissbar
+	install -Dm755 blisswm $(DESTDIR)$(BINDIR)/blisswm
+	install -Dm755 blissctl $(DESTDIR)$(BINDIR)/blissctl
+	install -Dm755 blissbar $(DESTDIR)$(BINDIR)/blissbar
+	# Written straight to the destination, so `sudo make install` leaves
+	# nothing root-owned in build/
+	install -d $(DESTDIR)$(WAYLAND_SESSIONS_DIR)
+	sed 's|@BINDIR@|$(BINDIR)|g' tools/blisswm-session > $(DESTDIR)$(BINDIR)/blisswm-session
+	chmod 755 $(DESTDIR)$(BINDIR)/blisswm-session
+	sed 's|@BINDIR@|$(BINDIR)|g' config/blisswm.desktop > $(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop
+	chmod 644 $(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop
 	install -Dm644 config/blisswm.conf $(DESTDIR)$(PREFIX)/share/blisswm/blisswm.conf
 	install -Dm644 config/blisswm-portals.conf \
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf
@@ -55,4 +105,12 @@ install: blisswm blissctl
 		install -Dm644 $$t $(DESTDIR)$(PREFIX)/share/blisswm/$$t; \
 	done
 
-.PHONY: all clean install
+uninstall:
+	rm -f $(DESTDIR)$(BINDIR)/blisswm $(DESTDIR)$(BINDIR)/blissctl \
+		$(DESTDIR)$(BINDIR)/blissbar \
+		$(DESTDIR)$(BINDIR)/blisswm-session \
+		$(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop \
+		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf
+	rm -rf $(DESTDIR)$(PREFIX)/share/blisswm
+
+.PHONY: all clean install uninstall

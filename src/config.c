@@ -475,6 +475,9 @@ static void config_defaults(struct bliss_config *c) {
 		.mfact = 0.55f,
 		.nmaster = 1,
 		.focus_follows_mouse = true,
+		.blur = true,
+		.blur_radius = 5,
+		.blur_passes = 3,
 		.theme_name = xstrdup("gruvbox"),
 		.keyboard = {.repeat_rate = 35, .repeat_delay = 250},
 		.pointer = {.accel_profile = ACCEL_DEFAULT, .tap = true},
@@ -502,6 +505,12 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 			ok = parse_bool(n, &c->focus_follows_mouse, err);
 		else if (!strcmp(k, "allow_tearing"))
 			ok = parse_bool(n, &c->allow_tearing, err);
+		else if (!strcmp(k, "blur"))
+			ok = parse_bool(n, &c->blur, err);
+		else if (!strcmp(k, "blur_radius"))
+			ok = parse_int(n, 1, 32, &c->blur_radius, err);
+		else if (!strcmp(k, "blur_passes"))
+			ok = parse_int(n, 1, 8, &c->blur_passes, err);
 		else
 			ok = unknown(n, "general setting", err);
 		if (!ok)
@@ -900,6 +909,7 @@ static void config_apply(struct bliss_config *next, char *next_theme_path) {
 	config_free(&old);
 
 	apply_colors();
+	effects_apply();
 	input_apply_config();
 	arrange_all();
 }

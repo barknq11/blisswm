@@ -157,6 +157,7 @@ void xdg_new_toplevel(struct wl_listener *listener, void *data) {
 		return;
 	static uint32_t next_id = 1;
 	t->kind = KIND_TOPLEVEL;
+	t->cfact = 1.0f;
 	t->xdg = xdg;
 	t->id = next_id++;
 
@@ -165,6 +166,7 @@ void xdg_new_toplevel(struct wl_listener *listener, void *data) {
 	wlr_scene_node_set_enabled(&t->scene->node, false);
 	for (int i = 0; i < 4; i++)
 		t->border[i] = wlr_scene_rect_create(t->scene, 0, 0, config.border_inactive);
+	effects_toplevel_create(t);
 	t->surface = wlr_scene_xdg_surface_create(t->scene, xdg->base);
 	xdg->base->data = t->surface;
 
@@ -202,10 +204,14 @@ static void popup_commit(struct wl_listener *listener, void *data) {
 	void *owner = owner_from_node(&tree->node, &kind);
 	struct bliss_output *o = NULL;
 	struct wlr_scene_node *origin = NULL;
+	struct wlr_box geom = {0};
 	if (owner && kind == KIND_TOPLEVEL) {
 		struct bliss_toplevel *t = owner;
 		o = t->output;
 		origin = &t->surface->node;
+		/* The surface node sits at the window geometry's corner; the
+		 * surface's own origin is geom.x, geom.y further up and left */
+		geom = toplevel_geometry(t);
 	} else if (owner && kind == KIND_LAYER) {
 		struct bliss_layer *l = owner;
 		o = l->output;
@@ -215,8 +221,8 @@ static void popup_commit(struct wl_listener *listener, void *data) {
 		struct wlr_box box = o->box;
 		int lx, ly;
 		wlr_scene_node_coords(origin, &lx, &ly);
-		box.x -= lx;
-		box.y -= ly;
+		box.x -= lx - geom.x;
+		box.y -= ly - geom.y;
 		wlr_xdg_popup_unconstrain_from_box(p->xdg, &box);
 	}
 	wlr_xdg_surface_schedule_configure(p->xdg->base);

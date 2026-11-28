@@ -13,7 +13,6 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
-#include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
@@ -21,6 +20,8 @@
 #include <wlr/util/box.h>
 #include <wlr/xwayland/xwayland.h>
 #include <xkbcommon/xkbcommon.h>
+/* SceneFX: the wlroots scene API plus blur and shadows */
+#include <scenefx/types/wlr_scene.h>
 
 #define NUM_WORKSPACES 9
 
@@ -34,6 +35,7 @@ enum layer {
 	LAYER_BG,
 	LAYER_SHELL_BACKGROUND,
 	LAYER_SHELL_BOTTOM,
+	LAYER_BLUR,       /* cached blur of everything below, for windows to show */
 	LAYER_TILE,
 	LAYER_FLOAT,
 	LAYER_SHELL_TOP,
@@ -54,6 +56,8 @@ enum cursor_mode {
 	CURSOR_PASSTHROUGH,
 	CURSOR_MOVE,
 	CURSOR_RESIZE,
+	CURSOR_TILE_MOVE,   /* drag a tiled window to another slot */
+	CURSOR_TILE_RESIZE, /* drag the master/stack split */
 };
 
 struct bliss_output {
@@ -62,6 +66,7 @@ struct bliss_output {
 	struct wlr_scene_output *scene_output;
 	struct wlr_scene_rect *background;
 	struct wlr_scene_rect *lock_bg; /* shown while the session is locked */
+	struct wlr_scene_optimized_blur *blur;
 	struct wlr_box box;   /* full output, layout coords */
 	struct wlr_box usable; /* minus space reserved by bars */
 	struct wl_list layers; /* bliss_layer.link */
@@ -93,8 +98,10 @@ struct bliss_toplevel {
 	struct wlr_scene_tree *scene;   /* container: borders + surface */
 	struct wlr_scene_tree *surface; /* client surface tree; NULL while an X11 window is unmapped */
 	struct wlr_scene_rect *border[4];
+	struct wlr_scene_blur *blur; /* behind the surface, seen through transparency */
 
-	struct wlr_box geom; /* outer box including border, layout coords */
+	struct wlr_box geom;
+	float cfact; /* share of its tiling column's height, 1 by default */ /* outer box including border, layout coords */
 	struct wlr_box float_geom;
 	uint32_t id; /* stable id for IPC */
 	struct bliss_output *output;
@@ -130,6 +137,7 @@ struct bliss_layer {
 	struct wlr_layer_surface_v1 *surface;
 	struct wlr_scene_layer_surface_v1 *scene;
 	struct wlr_scene_tree *popups; /* in LAYER_POPUP, kept over the surface */
+	struct wlr_scene_blur *blur;
 	struct bliss_output *output;
 	bool mapped;
 
@@ -186,6 +194,11 @@ struct bliss_server {
 	double grab_x, grab_y;
 	struct wlr_box grab_box;
 	uint32_t resize_edges;
+	float grab_mfact;
+	/* Tiled resize: the two windows either side of the dragged row edge */
+	struct bliss_toplevel *grab_above, *grab_below;
+	int grab_pair_height;  /* their combined height, fixed during the drag */
+	int grab_above_height; /* the upper one's height at grab time */
 
 	struct wlr_seat *seat;
 	bool locked; /* stays true if the lock client dies before unlocking */
@@ -254,6 +267,8 @@ struct bliss_config {
 	int nmaster;
 	bool focus_follows_mouse;
 	bool allow_tearing;
+	bool blur;
+	int blur_radius, blur_passes;
 
 	char *theme_name;
 	struct bliss_theme theme;
@@ -390,14 +405,26 @@ struct bliss_toplevel *focus_top(struct bliss_output *o);
 void arrange(struct bliss_output *o);
 void arrange_all(void);
 void apply_colors(void);
+int toplevel_border(struct bliss_toplevel *t);
 void apply_rules(struct bliss_toplevel *t);
 void toplevel_mapped(struct bliss_toplevel *t);
 void toplevel_unmapped(struct bliss_toplevel *t);
+
+/* effects.c */
+void effects_apply(void);
+void effects_output_create(struct bliss_output *o);
+void effects_output_update(struct bliss_output *o);
+void effects_background_changed(struct bliss_output *o);
+void effects_toplevel_create(struct bliss_toplevel *t);
+void effects_toplevel_update(struct bliss_toplevel *t);
+void effects_layer_create(struct bliss_layer *l);
+void effects_layer_update(struct bliss_layer *l);
 
 /* commands.c */
 bool handle_keybinding(uint32_t mods, xkb_keysym_t sym);
 bool command_run(const char *line, struct strbuf *reply);
 bool command_exists(const char *name);
+void list_swap(struct wl_list *a, struct wl_list *b);
 void json_window(struct strbuf *sb, struct bliss_toplevel *t);
 void json_workspace(struct strbuf *sb, struct bliss_output *o, int ws);
 

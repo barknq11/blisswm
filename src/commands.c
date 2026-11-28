@@ -46,7 +46,7 @@ static struct bliss_toplevel *neighbour(struct bliss_toplevel *from, int dir, bo
 	}
 }
 
-static void list_swap(struct wl_list *a, struct wl_list *b) {
+void list_swap(struct wl_list *a, struct wl_list *b) {
 	if (a->next == b) {
 		wl_list_remove(a);
 		wl_list_insert(b, a);

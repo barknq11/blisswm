@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#include <wlr/backend/multi.h>
+#include <wlr/backend/wayland.h>
+#include <wlr/backend/x11.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
@@ -26,6 +29,8 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/util/log.h>
 #include <wlr/xwayland/server.h>
+
+#include <scenefx/render/fx_renderer/fx_renderer.h>
 
 #include "blisswm.h"
 
@@ -84,7 +89,7 @@ static void gpu_lost(struct wl_listener *listener, void *data) {
 	struct wlr_allocator *old_allocator = server.allocator;
 	wlr_log(WLR_ERROR, "GPU reset, recreating renderer");
 
-	server.renderer = wlr_renderer_autocreate(server.backend);
+	server.renderer = fx_renderer_create(server.backend);
 	if (!server.renderer) {
 		wlr_log(WLR_ERROR, "couldn't recreate renderer");
 		exit(1);
@@ -107,6 +112,20 @@ static void gpu_lost(struct wl_listener *listener, void *data) {
 	wlr_renderer_destroy(old_renderer);
 }
 
+static void check_nested(struct wlr_backend *backend, void *data) {
+	if (wlr_backend_is_wl(backend) || wlr_backend_is_x11(backend))
+		*(bool *)data = true;
+}
+
+static bool backend_is_nested(struct wlr_backend *backend) {
+	bool nested = false;
+	if (wlr_backend_is_multi(backend))
+		wlr_multi_for_each_backend(backend, check_nested, &nested);
+	else
+		check_nested(backend, &nested);
+	return nested;
+}
+
 static void setup(void) {
 	server.display = wl_display_create();
 	server.event_loop = wl_display_get_event_loop(server.display);
@@ -124,15 +143,17 @@ static void setup(void) {
 		exit(1);
 	}
 
-	/* Running inside another compositor: use Alt so the host keeps Super */
-	server.nested = getenv("WAYLAND_DISPLAY") || getenv("DISPLAY");
+	/* Running inside another compositor: use Alt so the host keeps Super.
+	 * Ask the backend rather than the environment, which a login manager
+	 * may leave DISPLAY or WAYLAND_DISPLAY in. */
+	server.nested = backend_is_nested(server.backend);
 	server.modkey = server.nested ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
 
 	server.scene = wlr_scene_create();
 	for (int i = 0; i < LAYER_COUNT; i++)
 		server.layers[i] = wlr_scene_tree_create(&server.scene->tree);
 
-	server.renderer = wlr_renderer_autocreate(server.backend);
+	server.renderer = fx_renderer_create(server.backend);
 	if (!server.renderer) {
 		wlr_log(WLR_ERROR, "failed to create renderer");
 		exit(1);
