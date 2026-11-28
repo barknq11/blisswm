@@ -146,7 +146,11 @@ static int client_handle(int fd, uint32_t mask, void *data) {
 	struct ipc_client *c = data;
 	if (c->dead)
 		return 0;
-	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
+	/* A client that sends a command and hangs up at once (the bar does)
+	 * arrives as readable and hung up together: read the command first.
+	 * The hang-up shows again as a read of 0 once it's drained. */
+	if ((mask & WL_EVENT_ERROR) ||
+			((mask & WL_EVENT_HANGUP) && !(mask & WL_EVENT_READABLE))) {
 		client_kill(c);
 		return 0;
 	}

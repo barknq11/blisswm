@@ -1,7 +1,9 @@
 #include <ctype.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <wlr/util/log.h>
 
 #include "blisswm.h"
@@ -62,14 +64,56 @@ void list_swap(struct wl_list *a, struct wl_list *b) {
 	}
 }
 
+/* Directions: next/prev walk the tiling order; left/right/up/down go by
+ * where windows are on screen */
+enum { DIR_PREV = -1, DIR_NEXT = 1, DIR_LEFT, DIR_RIGHT, DIR_UP, DIR_DOWN };
+
 static bool parse_dir(struct cmd_ctx *ctx, int *dir) {
-	if (ctx->argc == 2 && !strcmp(ctx->argv[1], "next"))
-		*dir = +1;
-	else if (ctx->argc == 2 && !strcmp(ctx->argv[1], "prev"))
-		*dir = -1;
-	else
-		return fail(ctx, "%s wants next or prev", ctx->argv[0]);
-	return true;
+	static const struct { const char *name; int dir; } dirs[] = {
+		{"next", DIR_NEXT}, {"prev", DIR_PREV}, {"left", DIR_LEFT},
+		{"right", DIR_RIGHT}, {"up", DIR_UP}, {"down", DIR_DOWN},
+	};
+	for (size_t i = 0; ctx->argc == 2 && i < LENGTH(dirs); i++) {
+		if (!strcmp(ctx->argv[1], dirs[i].name)) {
+			*dir = dirs[i].dir;
+			return true;
+		}
+	}
+	return fail(ctx, "%s wants next, prev, left, right, up or down", ctx->argv[0]);
+}
+
+/* The nearest window whose centre lies that way from from's centre.
+ * Being off to the side counts double, so a window straight across wins
+ * over a closer one diagonally. */
+static struct bliss_toplevel *neighbour_towards(struct bliss_toplevel *from, int dir,
+		bool tiled_only) {
+	double fx = from->geom.x + from->geom.width / 2.0;
+	double fy = from->geom.y + from->geom.height / 2.0;
+	struct bliss_toplevel *best = NULL, *t;
+	double best_score = 0;
+	wl_list_for_each(t, &server.toplevels, link) {
+		if (t == from || !on_output(t, from->output, tiled_only))
+			continue;
+		double dx = t->geom.x + t->geom.width / 2.0 - fx;
+		double dy = t->geom.y + t->geom.height / 2.0 - fy;
+		double along = dir == DIR_LEFT ? -dx : dir == DIR_RIGHT ? dx :
+			dir == DIR_UP ? -dy : dy;
+		double across = dir == DIR_LEFT || dir == DIR_RIGHT ? dy : dx;
+		if (along <= 0)
+			continue;
+		double score = along + 2 * (across < 0 ? -across : across);
+		if (!best || score < best_score) {
+			best = t;
+			best_score = score;
+		}
+	}
+	return best;
+}
+
+static struct bliss_toplevel *neighbour_dir(struct bliss_toplevel *from, int dir,
+		bool tiled_only) {
+	return dir == DIR_NEXT || dir == DIR_PREV ? neighbour(from, dir, tiled_only) :
+		neighbour_towards(from, dir, tiled_only);
 }
 
 /* on / off / toggle against the current value */
@@ -86,12 +130,12 @@ static bool parse_switch(struct cmd_ctx *ctx, bool current, bool *out) {
 	return true;
 }
 
-/* 1..9 */
+/* 1..NUM_WORKSPACES */
 static bool parse_workspace(struct cmd_ctx *ctx, const char *s, int *ws) {
 	char *end;
 	long v = strtol(s, &end, 10);
 	if (*end || v < 1 || v > NUM_WORKSPACES)
-		return fail(ctx, "no workspace '%s' (1-9)", s);
+		return fail(ctx, "no workspace '%s' (1-10)", s);
 	*ws = v - 1;
 	return true;
 }
@@ -110,6 +154,35 @@ static bool cmd_close(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* For windows that ignore close: end the process behind it */
+static bool cmd_kill(struct cmd_ctx *ctx) {
+	struct bliss_toplevel *t = focused_toplevel();
+	if (!t)
+		return true;
+	pid_t pid = 0;
+	if (t->x11)
+		pid = t->xwayland->pid;
+	else
+		wl_client_get_credentials(wl_resource_get_client(t->xdg->base->resource),
+			&pid, NULL, NULL);
+	/* Never ourselves: Xwayland's own windows report our pid's children */
+	if (pid > 0 && pid != getpid())
+		kill(pid, SIGKILL);
+	return true;
+}
+
+/* Put a floating window in the middle of its output */
+static bool cmd_center(struct cmd_ctx *ctx) {
+	struct bliss_toplevel *t = focused_toplevel();
+	if (!t || !t->floating || t->fullscreen || !t->output)
+		return true;
+	struct wlr_box *u = &t->output->usable;
+	t->float_geom.x = u->x + (u->width - t->float_geom.width) / 2;
+	t->float_geom.y = u->y + (u->height - t->float_geom.height) / 2;
+	toplevel_resize(t, t->float_geom);
+	return true;
+}
+
 static bool cmd_focus(struct cmd_ctx *ctx) {
 	int dir;
 	if (!parse_dir(ctx, &dir))
@@ -117,7 +190,7 @@ static bool cmd_focus(struct cmd_ctx *ctx) {
 	struct bliss_toplevel *t = focused_toplevel();
 	if (!t || t->fullscreen)
 		return true;
-	struct bliss_toplevel *n = neighbour(t, dir, false);
+	struct bliss_toplevel *n = neighbour_dir(t, dir, false);
 	if (n)
 		focus(n);
 	return true;
@@ -130,7 +203,7 @@ static bool cmd_swap(struct cmd_ctx *ctx) {
 	struct bliss_toplevel *t = focused_toplevel();
 	if (!t || t->floating || t->fullscreen)
 		return true;
-	struct bliss_toplevel *n = neighbour(t, dir, true);
+	struct bliss_toplevel *n = neighbour_dir(t, dir, true);
 	if (!n)
 		return true;
 	list_swap(&t->link, &n->link);
@@ -226,11 +299,13 @@ static bool cmd_fullscreen(struct cmd_ctx *ctx) {
 static bool cmd_workspace(struct cmd_ctx *ctx) {
 	struct bliss_output *o = output_focused();
 	if (ctx->argc != 2)
-		return fail(ctx, "workspace wants a number, next or prev", NULL);
+		return fail(ctx, "workspace wants a number, next, prev or back", NULL);
 	if (!o)
 		return true;
 	int ws;
-	if (!strcmp(ctx->argv[1], "next"))
+	if (!strcmp(ctx->argv[1], "back"))
+		ws = o->prev_workspace;
+	else if (!strcmp(ctx->argv[1], "next"))
 		ws = (o->workspace + 1) % NUM_WORKSPACES;
 	else if (!strcmp(ctx->argv[1], "prev"))
 		ws = (o->workspace + NUM_WORKSPACES - 1) % NUM_WORKSPACES;
@@ -238,6 +313,7 @@ static bool cmd_workspace(struct cmd_ctx *ctx) {
 		return false;
 	if (o->workspace == ws)
 		return true;
+	o->prev_workspace = o->workspace;
 	o->workspace = ws;
 	arrange(o);
 	focus(focus_top(o));
@@ -247,17 +323,28 @@ static bool cmd_workspace(struct cmd_ctx *ctx) {
 
 static bool cmd_move_to_workspace(struct cmd_ctx *ctx) {
 	int ws;
-	if (ctx->argc != 2)
-		return fail(ctx, "move_to_workspace wants a number", NULL);
+	bool follow = ctx->argc == 3 && !strcmp(ctx->argv[2], "follow");
+	if (ctx->argc != 2 && !follow)
+		return fail(ctx, "move_to_workspace wants a number, and optionally follow", NULL);
 	if (!parse_workspace(ctx, ctx->argv[1], &ws))
 		return false;
 	struct bliss_toplevel *t = focused_toplevel();
 	if (!t || t->workspace == ws)
 		return true;
 	t->workspace = ws;
-	arrange(t->output);
-	focus(focus_top(t->output));
 	ipc_event_window("window_move", t);
+	struct bliss_output *o = t->output;
+	if (follow && o) {
+		/* Go along with it, and keep it focused there */
+		o->prev_workspace = o->workspace;
+		o->workspace = ws;
+		arrange(o);
+		focus(t);
+		ipc_event_workspace(o);
+		return true;
+	}
+	arrange(o);
+	focus(focus_top(o));
 	return true;
 }
 
@@ -420,6 +507,8 @@ static const struct {
 	{"close", cmd_close},
 	{"focus", cmd_focus},
 	{"swap", cmd_swap},
+	{"kill", cmd_kill},
+	{"center", cmd_center},
 	{"zoom", cmd_zoom},
 	{"master_ratio", cmd_master_ratio},
 	{"master_count", cmd_master_count},

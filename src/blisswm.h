@@ -23,7 +23,7 @@
 /* SceneFX: the wlroots scene API plus blur and shadows */
 #include <scenefx/types/wlr_scene.h>
 
-#define NUM_WORKSPACES 9
+#define NUM_WORKSPACES 10
 
 struct wlr_foreign_toplevel_handle_v1;
 struct wlr_ext_foreign_toplevel_handle_v1;
@@ -71,6 +71,7 @@ struct bliss_output {
 	struct wlr_box usable; /* minus space reserved by bars */
 	struct wl_list layers; /* bliss_layer.link */
 	int workspace;
+	int prev_workspace; /* for `workspace back` */
 	int nmaster;
 	float mfact;
 

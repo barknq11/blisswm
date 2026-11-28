@@ -560,6 +560,25 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 static void cursor_axis(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_axis_event *event = data;
 	idle_activity();
+
+	/* Mod + wheel walks the workspaces, a notch at a time; the window
+	 * under the pointer doesn't see it */
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server.seat);
+	uint32_t mods = kb ? wlr_keyboard_get_modifiers(kb) : 0;
+	if ((mods & server.modkey) && !server.locked &&
+			event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+		static double acc;
+		/* A wheel notch is 15; touchpads send many small steps */
+		if ((event->delta > 0) != (acc > 0))
+			acc = 0;
+		acc += event->delta;
+		while (acc >= 15 || acc <= -15) {
+			command_run(acc > 0 ? "workspace next" : "workspace prev", NULL);
+			acc -= acc > 0 ? 15 : -15;
+		}
+		return;
+	}
+
 	wlr_seat_pointer_notify_axis(server.seat, event->time_msec, event->orientation,
 		event->delta, event->delta_discrete, event->source, event->relative_direction);
 }
