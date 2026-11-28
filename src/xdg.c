@@ -92,7 +92,7 @@ static void toplevel_map(struct wl_listener *listener, void *data) {
 
 	/* Floating windows open centred at the size they asked for */
 	struct wlr_box *g = &t->xdg->base->geometry;
-	int bw = style.border;
+	int bw = config.border;
 	t->float_geom = (struct wlr_box){
 		.width = g->width + 2 * bw,
 		.height = g->height + 2 * bw,
@@ -102,13 +102,25 @@ static void toplevel_map(struct wl_listener *listener, void *data) {
 		t->float_geom.y = o->usable.y + (o->usable.height - t->float_geom.height) / 2;
 	}
 
-	if (wants_floating(t))
+	/* Rules get the last word over what the client asked for */
+	bool floating = wants_floating(t);
+	bool fullscreen = t->xdg->requested.fullscreen;
+	t->floating = floating;
+	t->fullscreen = fullscreen;
+	apply_rules(t);
+	floating = t->floating;
+	fullscreen = t->fullscreen;
+	t->floating = t->fullscreen = false;
+	if (floating)
 		toplevel_set_floating(t, true);
-	if (t->xdg->requested.fullscreen)
+	if (fullscreen)
 		toplevel_set_fullscreen(t, true);
 
 	arrange(o);
-	focus(t);
+	ipc_event_window("window_open", t);
+	/* A rule may have sent it to a workspace that isn't showing */
+	if (toplevel_visible(t))
+		focus(t);
 }
 
 static void toplevel_unmap(struct wl_listener *listener, void *data) {
@@ -124,10 +136,23 @@ static void toplevel_unmap(struct wl_listener *listener, void *data) {
 	wl_list_remove(&t->focus_link);
 	wlr_scene_node_set_enabled(&t->scene->node, false);
 
+	ipc_event_window("window_close", t);
 	arrange(t->output);
 	if (was_focused)
 		focus(focus_top(t->output));
 	pointer_refocus();
+}
+
+static void toplevel_set_title(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, set_title);
+	if (t->mapped)
+		ipc_event_window("window_title", t);
+}
+
+static void toplevel_set_app_id(struct wl_listener *listener, void *data) {
+	struct bliss_toplevel *t = wl_container_of(listener, t, set_app_id);
+	if (t->mapped)
+		ipc_event_window("window_app_id", t);
 }
 
 static void toplevel_destroy(struct wl_listener *listener, void *data) {
@@ -141,6 +166,8 @@ static void toplevel_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&t->request_resize.link);
 	wl_list_remove(&t->request_maximize.link);
 	wl_list_remove(&t->request_fullscreen.link);
+	wl_list_remove(&t->set_title.link);
+	wl_list_remove(&t->set_app_id.link);
 	if (t->decoration)
 		destroy_decoration(&t->destroy_decoration, NULL);
 	wlr_scene_node_destroy(&t->scene->node);
@@ -180,13 +207,15 @@ void xdg_new_toplevel(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = calloc(1, sizeof(*t));
 	if (!t)
 		return;
+	static uint32_t next_id = 1;
 	t->xdg = xdg;
+	t->id = next_id++;
 
 	t->scene = wlr_scene_tree_create(server.layers[LAYER_TILE]);
 	t->scene->node.data = t;
 	wlr_scene_node_set_enabled(&t->scene->node, false);
 	for (int i = 0; i < 4; i++)
-		t->border[i] = wlr_scene_rect_create(t->scene, 0, 0, style.border_inactive);
+		t->border[i] = wlr_scene_rect_create(t->scene, 0, 0, config.border_inactive);
 	t->surface = wlr_scene_xdg_surface_create(t->scene, xdg->base);
 	xdg->base->data = t->surface;
 
@@ -206,6 +235,10 @@ void xdg_new_toplevel(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xdg->events.request_maximize, &t->request_maximize);
 	t->request_fullscreen.notify = toplevel_request_fullscreen;
 	wl_signal_add(&xdg->events.request_fullscreen, &t->request_fullscreen);
+	t->set_title.notify = toplevel_set_title;
+	wl_signal_add(&xdg->events.set_title, &t->set_title);
+	t->set_app_id.notify = toplevel_set_app_id;
+	wl_signal_add(&xdg->events.set_app_id, &t->set_app_id);
 }
 
 static void popup_commit(struct wl_listener *listener, void *data) {

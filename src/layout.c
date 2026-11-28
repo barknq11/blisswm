@@ -5,7 +5,7 @@ bool toplevel_visible(struct bliss_toplevel *t) {
 }
 
 static int toplevel_border(struct bliss_toplevel *t) {
-	return t->fullscreen ? 0 : style.border;
+	return t->fullscreen ? 0 : config.border;
 }
 
 /* Place the client surface inside the borders and crop anything it draws
@@ -79,7 +79,7 @@ static void tile(struct bliss_output *o) {
 	if (n == 0)
 		return;
 
-	int go = style.gaps_outer, gi = style.gaps_inner;
+	int go = config.gaps_outer, gi = config.gaps_inner;
 	struct wlr_box area = {
 		.x = o->usable.x + go,
 		.y = o->usable.y + go,
@@ -169,10 +169,12 @@ void focus(struct bliss_toplevel *t) {
 	if (prev && prev != t) {
 		wlr_xdg_toplevel_set_activated(prev->xdg, false);
 		for (int i = 0; i < 4; i++)
-			wlr_scene_rect_set_color(prev->border[i], style.border_inactive);
+			wlr_scene_rect_set_color(prev->border[i], config.border_inactive);
 	}
 	if (!t) {
 		wlr_seat_keyboard_notify_clear_focus(seat);
+		if (prev)
+			ipc_event_window("focus", NULL);
 		return;
 	}
 
@@ -180,7 +182,7 @@ void focus(struct bliss_toplevel *t) {
 	wl_list_insert(&server.focus_stack, &t->focus_link);
 	wlr_scene_node_raise_to_top(&t->scene->node);
 	for (int i = 0; i < 4; i++)
-		wlr_scene_rect_set_color(t->border[i], style.border_active);
+		wlr_scene_rect_set_color(t->border[i], config.border_active);
 
 	if (prev == t)
 		return;
@@ -191,4 +193,18 @@ void focus(struct bliss_toplevel *t) {
 			kb->keycodes, kb->num_keycodes, &kb->modifiers);
 	else
 		wlr_seat_keyboard_notify_enter(seat, t->xdg->base->surface, NULL, 0, NULL);
+	/* After the enter, so the event reports this window as focused */
+	ipc_event_window("focus", t);
+}
+
+/* Push the current colours onto everything already on screen */
+void apply_colors(void) {
+	struct bliss_output *o;
+	wl_list_for_each(o, &server.outputs, link)
+		wlr_scene_rect_set_color(o->background, config.background);
+	struct bliss_toplevel *focused = focused_toplevel(), *t;
+	wl_list_for_each(t, &server.toplevels, link)
+		for (int i = 0; i < 4; i++)
+			wlr_scene_rect_set_color(t->border[i],
+				t == focused ? config.border_active : config.border_inactive);
 }

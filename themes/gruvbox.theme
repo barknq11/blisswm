@@ -1,0 +1,8 @@
+# Gruvbox dark
+bg       #282828
+surface  #32302f
+border   #3c3836
+accent   #d79921
+text     #ebdbb2
+muted    #928374
+urgent   #cc241d

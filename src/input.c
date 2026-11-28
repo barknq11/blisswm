@@ -1,5 +1,7 @@
 #include <stdlib.h>
 #include <time.h>
+#include <libinput.h>
+#include <wlr/backend/libinput.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
@@ -73,23 +75,38 @@ static void keyboard_destroy(struct wl_listener *listener, void *data) {
 	free(kb);
 }
 
+static void keyboard_apply_config(struct bliss_keyboard *kb) {
+	struct xkb_rule_names names = {
+		.layout = config.keyboard.layout,
+		.variant = config.keyboard.variant,
+		.options = config.keyboard.options,
+		.model = config.keyboard.model,
+	};
+	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, &names,
+		XKB_KEYMAP_COMPILE_NO_FLAGS);
+	if (!keymap) {
+		/* A typo in the layout shouldn't leave you without a keyboard */
+		wlr_log(WLR_ERROR, "bad keyboard layout '%s', using the default",
+			config.keyboard.layout ? config.keyboard.layout : "");
+		keymap = xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	}
+	if (keymap) {
+		wlr_keyboard_set_keymap(kb->wlr_keyboard, keymap);
+		xkb_keymap_unref(keymap);
+	}
+	xkb_context_unref(ctx);
+	wlr_keyboard_set_repeat_info(kb->wlr_keyboard, config.keyboard.repeat_rate,
+		config.keyboard.repeat_delay);
+}
+
 static void new_keyboard(struct wlr_input_device *device) {
 	struct wlr_keyboard *wlr_keyboard = wlr_keyboard_from_input_device(device);
 	struct bliss_keyboard *kb = calloc(1, sizeof(*kb));
 	if (!kb)
 		return;
 	kb->wlr_keyboard = wlr_keyboard;
-
-	/* NULL names: layout comes from XKB_DEFAULT_LAYOUT and friends */
-	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, NULL,
-		XKB_KEYMAP_COMPILE_NO_FLAGS);
-	if (keymap) {
-		wlr_keyboard_set_keymap(wlr_keyboard, keymap);
-		xkb_keymap_unref(keymap);
-	}
-	xkb_context_unref(ctx);
-	wlr_keyboard_set_repeat_info(wlr_keyboard, 35, 250);
+	keyboard_apply_config(kb);
 
 	kb->modifiers.notify = keyboard_modifiers;
 	wl_signal_add(&wlr_keyboard->events.modifiers, &kb->modifiers);
@@ -102,6 +119,55 @@ static void new_keyboard(struct wlr_input_device *device) {
 	wl_list_insert(&server.keyboards, &kb->link);
 }
 
+static void pointer_apply_config(struct bliss_pointer *p) {
+	if (!wlr_input_device_is_libinput(p->device))
+		return; /* nested or virtual: nothing to configure */
+	struct libinput_device *dev = wlr_libinput_get_device_handle(p->device);
+
+	if (libinput_device_config_accel_is_available(dev)) {
+		enum libinput_config_accel_profile profile =
+			config.pointer.accel_profile == ACCEL_FLAT ? LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT :
+			config.pointer.accel_profile == ACCEL_ADAPTIVE ? LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE :
+			libinput_device_config_accel_get_default_profile(dev);
+		libinput_device_config_accel_set_profile(dev, profile);
+		libinput_device_config_accel_set_speed(dev, config.pointer.speed);
+	}
+	if (libinput_device_config_scroll_has_natural_scroll(dev))
+		libinput_device_config_scroll_set_natural_scroll_enabled(dev,
+			config.pointer.natural_scroll);
+	if (libinput_device_config_tap_get_finger_count(dev) > 0)
+		libinput_device_config_tap_set_enabled(dev, config.pointer.tap ?
+			LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+}
+
+static void pointer_destroy(struct wl_listener *listener, void *data) {
+	struct bliss_pointer *p = wl_container_of(listener, p, destroy);
+	wl_list_remove(&p->destroy.link);
+	wl_list_remove(&p->link);
+	free(p);
+}
+
+static void new_pointer(struct wlr_input_device *device) {
+	struct bliss_pointer *p = calloc(1, sizeof(*p));
+	if (!p)
+		return;
+	p->device = device;
+	p->destroy.notify = pointer_destroy;
+	wl_signal_add(&device->events.destroy, &p->destroy);
+	wl_list_insert(&server.pointers, &p->link);
+	pointer_apply_config(p);
+	wlr_cursor_attach_input_device(server.cursor, device);
+}
+
+void input_apply_config(void) {
+	struct bliss_keyboard *kb;
+	wl_list_for_each(kb, &server.keyboards, link)
+		keyboard_apply_config(kb);
+	struct bliss_pointer *p;
+	wl_list_for_each(p, &server.pointers, link)
+		pointer_apply_config(p);
+}
+
 void input_new(struct wl_listener *listener, void *data) {
 	struct wlr_input_device *device = data;
 	switch (device->type) {
@@ -109,7 +175,7 @@ void input_new(struct wl_listener *listener, void *data) {
 		new_keyboard(device);
 		break;
 	case WLR_INPUT_DEVICE_POINTER:
-		wlr_cursor_attach_input_device(server.cursor, device);
+		new_pointer(device);
 		break;
 	default:
 		break;
@@ -217,7 +283,7 @@ static void process_resize(void) {
 	double by = server.cursor->y - server.grab_y;
 	int left = g->x, right = g->x + g->width;
 	int top = g->y, bottom = g->y + g->height;
-	int min = 2 * style.border + 20;
+	int min = 2 * config.border + 20;
 
 	if (server.resize_edges & WLR_EDGE_TOP)
 		top = by < bottom - min ? by : bottom - min;
@@ -246,7 +312,7 @@ static void process_motion(uint32_t time, bool real_motion) {
 	struct bliss_toplevel *t = toplevel_at(server.cursor->x, server.cursor->y,
 		&surface, &sx, &sy);
 
-	if (real_motion && style.focus_follows_mouse && t && t != focused_toplevel())
+	if (real_motion && config.focus_follows_mouse && t && t != focused_toplevel())
 		focus(t);
 
 	if (surface) {
@@ -383,6 +449,7 @@ static void request_start_drag(struct wl_listener *listener, void *data) {
 
 void seat_init(void) {
 	wl_list_init(&server.keyboards);
+	wl_list_init(&server.pointers);
 	server.new_input.notify = input_new;
 	wl_signal_add(&server.backend->events.new_input, &server.new_input);
 

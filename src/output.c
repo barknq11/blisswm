@@ -99,8 +99,8 @@ void output_new(struct wl_listener *listener, void *data) {
 		return;
 	o->wlr_output = wlr_output;
 	o->workspace = 0;
-	o->mfact = style.mfact;
-	o->nmaster = style.nmaster;
+	o->mfact = config.mfact;
+	o->nmaster = config.nmaster;
 	wlr_output->data = o;
 
 	o->frame.notify = output_frame;
@@ -117,7 +117,7 @@ void output_new(struct wl_listener *listener, void *data) {
 		wlr_wl_output_set_title(wlr_output, "blisswm");
 	}
 
-	o->background = wlr_scene_rect_create(server.layers[LAYER_BG], 0, 0, style.bg);
+	o->background = wlr_scene_rect_create(server.layers[LAYER_BG], 0, 0, config.background);
 
 	struct wlr_output_layout_output *l_output =
 		wlr_output_layout_add_auto(server.output_layout, wlr_output);

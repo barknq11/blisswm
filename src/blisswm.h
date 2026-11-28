@@ -66,6 +66,7 @@ struct bliss_toplevel {
 
 	struct wlr_box geom; /* outer box including border, layout coords */
 	struct wlr_box float_geom;
+	uint32_t id; /* stable id for IPC */
 	struct bliss_output *output;
 	int workspace;
 	bool mapped, floating, fullscreen;
@@ -78,6 +79,8 @@ struct bliss_toplevel {
 	struct wl_listener request_resize;
 	struct wl_listener request_maximize;
 	struct wl_listener request_fullscreen;
+	struct wl_listener set_title;
+	struct wl_listener set_app_id;
 	struct wl_listener set_decoration_mode;
 	struct wl_listener destroy_decoration;
 };
@@ -85,6 +88,12 @@ struct bliss_toplevel {
 struct bliss_popup {
 	struct wlr_xdg_popup *xdg;
 	struct wl_listener commit;
+	struct wl_listener destroy;
+};
+
+struct bliss_pointer {
+	struct wl_list link;
+	struct wlr_input_device *device;
 	struct wl_listener destroy;
 };
 
@@ -124,6 +133,7 @@ struct bliss_server {
 
 	struct wlr_seat *seat;
 	struct wl_list keyboards;
+	struct wl_list pointers;
 	uint32_t modkey; /* WLR_MODIFIER_LOGO, or ALT when nested */
 	bool nested;
 
@@ -146,21 +156,99 @@ struct bliss_server {
 	struct wl_listener gpu_lost;
 };
 
-/* Appearance; becomes config + theme file in phase 2 */
-struct bliss_style {
+struct bliss_bind {
+	uint32_t mods;
+	bool mod; /* includes the Mod key (Super, or Alt when nested) */
+	xkb_keysym_t sym;
+	char *command;
+};
+
+struct bliss_rule {
+	char *app_id; /* fnmatch patterns, NULL matches anything */
+	char *title;
+	int floating;   /* -1 unset */
+	int fullscreen; /* -1 unset */
+	int workspace;  /* -1 unset, else 0-based */
+};
+
+/* Colour roles shared by blisswm and the suite */
+struct bliss_theme {
+	char name[64];
+	float bg[4], surface[4], border[4], accent[4], text[4], muted[4], urgent[4];
+};
+
+enum accel_profile {
+	ACCEL_DEFAULT,
+	ACCEL_FLAT,
+	ACCEL_ADAPTIVE,
+};
+
+struct bliss_config {
 	int border;
 	int gaps_inner;
 	int gaps_outer;
 	float mfact;
 	int nmaster;
 	bool focus_follows_mouse;
-	float bg[4];
-	float border_active[4];
-	float border_inactive[4];
+
+	char *theme_name;
+	struct bliss_theme theme;
+	/* Resolved from the theme, then the colors block */
+	float background[4], border_active[4], border_inactive[4];
+
+	struct {
+		char *layout, *variant, *options, *model;
+		int repeat_rate, repeat_delay;
+	} keyboard;
+	struct {
+		enum accel_profile accel_profile;
+		double speed;
+		bool natural_scroll, tap;
+	} pointer;
+
+	struct bliss_bind *binds;
+	size_t nbinds;
+	struct bliss_rule *rules;
+	size_t nrules;
+	char **execs;
+	size_t nexecs;
+};
+
+/* Growable string, used for IPC replies and JSON */
+struct strbuf {
+	char *data;
+	size_t len, cap;
 };
 
 extern struct bliss_server server;
-extern const struct bliss_style style;
+extern struct bliss_config config;
+
+/* util.c */
+void sb_append(struct strbuf *sb, const char *s, size_t n);
+void sb_puts(struct strbuf *sb, const char *s);
+void sb_printf(struct strbuf *sb, const char *fmt, ...)
+	__attribute__((format(printf, 2, 3)));
+void sb_json_str(struct strbuf *sb, const char *s);
+void sb_reset(struct strbuf *sb);
+void sb_free(struct strbuf *sb);
+char *xstrdup(const char *s);
+char *read_file(const char *path, char **err);
+
+/* config.c */
+void config_init(const char *path);
+void config_run_execs(void);
+void config_finish(void);
+bool config_reload(char **err);
+bool config_set_theme(const char *name, char **err);
+const char *config_path(void);
+
+/* ipc.c */
+void ipc_init(const char *wayland_socket);
+void ipc_finish(void);
+const char *ipc_socket_path(void);
+void ipc_event_workspace(struct bliss_output *o);
+void ipc_event_window(const char *event, struct bliss_toplevel *t);
+void ipc_event_reload(bool ok, const char *error);
 
 /* main.c */
 void spawn(const char *cmd);
@@ -179,6 +267,7 @@ struct bliss_toplevel *toplevel_from_node(struct wlr_scene_node *node);
 
 /* input.c */
 void input_new(struct wl_listener *listener, void *data);
+void input_apply_config(void);
 void cursor_init(void);
 void seat_init(void);
 struct bliss_toplevel *toplevel_at(double lx, double ly,
@@ -197,18 +286,14 @@ struct bliss_toplevel *focused_toplevel(void);
 struct bliss_toplevel *focus_top(struct bliss_output *o);
 void arrange(struct bliss_output *o);
 void arrange_all(void);
+void apply_colors(void);
+void apply_rules(struct bliss_toplevel *t);
 
-/* actions.c */
+/* commands.c */
 bool handle_keybinding(uint32_t mods, xkb_keysym_t sym);
-void focus_stack(int dir);
-void swap_stack(int dir);
-void zoom(void);
-void kill_focused(void);
-void view_workspace(int ws);
-void move_to_workspace(int ws);
-void set_mfact(float delta);
-void inc_nmaster(int delta);
-void toggle_floating(void);
-void toggle_fullscreen(void);
+bool command_run(const char *line, struct strbuf *reply);
+bool command_exists(const char *name);
+void json_window(struct strbuf *sb, struct bliss_toplevel *t);
+void json_workspace(struct strbuf *sb, struct bliss_output *o, int ws);
 
 #endif

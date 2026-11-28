@@ -24,22 +24,8 @@
 
 #include "blisswm.h"
 
-#define HEX(c) {((c) >> 16 & 0xff) / 255.0f, ((c) >> 8 & 0xff) / 255.0f, ((c) & 0xff) / 255.0f, 1.0f}
-
 struct bliss_server server;
-
-/* Gruvbox dark, until the theme file lands */
-const struct bliss_style style = {
-	.border = 2,
-	.gaps_inner = 6,
-	.gaps_outer = 10,
-	.mfact = 0.55f,
-	.nmaster = 1,
-	.focus_follows_mouse = true,
-	.bg = HEX(0x282828),
-	.border_active = HEX(0xd79921),
-	.border_inactive = HEX(0x3c3836),
-};
+static struct wl_event_source *sigint_source, *sigterm_source;
 
 void spawn(const char *cmd) {
 	pid_t pid = fork();
@@ -98,8 +84,8 @@ static void setup(void) {
 	server.display = wl_display_create();
 	server.event_loop = wl_display_get_event_loop(server.display);
 
-	wl_event_loop_add_signal(server.event_loop, SIGINT, handle_signal, NULL);
-	wl_event_loop_add_signal(server.event_loop, SIGTERM, handle_signal, NULL);
+	sigint_source = wl_event_loop_add_signal(server.event_loop, SIGINT, handle_signal, NULL);
+	sigterm_source = wl_event_loop_add_signal(server.event_loop, SIGTERM, handle_signal, NULL);
 	/* Reap children automatically */
 	struct sigaction sa = {.sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT | SA_RESTART};
 	sigemptyset(&sa.sa_mask);
@@ -196,6 +182,9 @@ static void setup(void) {
 
 static void cleanup(void) {
 	wl_display_destroy_clients(server.display);
+	ipc_finish();
+	wl_event_source_remove(sigint_source);
+	wl_event_source_remove(sigterm_source);
 
 	/* wlroots asserts that nothing still listens to an object it destroys */
 	struct wl_listener *listeners[] = {
@@ -211,26 +200,31 @@ static void cleanup(void) {
 	for (size_t i = 0; i < LENGTH(listeners); i++)
 		wl_list_remove(&listeners[i]->link);
 
+	/* Destroying the backend also destroys outputs and inputs, whose
+	 * handlers still look at the cursor, so it goes first */
+	wlr_backend_destroy(server.backend);
 	wlr_xcursor_manager_destroy(server.cursor_mgr);
 	wlr_cursor_destroy(server.cursor);
-	/* Destroying the backend also destroys outputs and inputs */
-	wlr_backend_destroy(server.backend);
 	wlr_scene_node_destroy(&server.scene->tree.node);
 	wlr_allocator_destroy(server.allocator);
 	wlr_renderer_destroy(server.renderer);
 	wl_display_destroy(server.display);
+	config_finish();
 }
 
 static void usage(const char *argv0) {
-	printf("Usage: %s [-s startup command] [-d]\n", argv0);
+	printf("Usage: %s [-c config] [-s startup command] [-d] [-v]\n", argv0);
 }
 
 int main(int argc, char *argv[]) {
-	const char *startup_cmd = NULL;
+	const char *startup_cmd = NULL, *config_file = NULL;
 	enum wlr_log_importance log_level = WLR_ERROR;
 	int c;
-	while ((c = getopt(argc, argv, "s:dhv")) != -1) {
+	while ((c = getopt(argc, argv, "c:s:dhv")) != -1) {
 		switch (c) {
+		case 'c':
+			config_file = optarg;
+			break;
 		case 's':
 			startup_cmd = optarg;
 			break;
@@ -252,6 +246,8 @@ int main(int argc, char *argv[]) {
 	wlr_log_init(log_level, NULL);
 
 	setup();
+	/* Before the backend starts, so the first keyboard gets its layout */
+	config_init(config_file);
 
 	const char *socket = wl_display_add_socket_auto(server.display);
 	if (!socket) {
@@ -270,6 +266,8 @@ int main(int argc, char *argv[]) {
 	setenv("XDG_CURRENT_DESKTOP", "blisswm", true);
 	/* Our children are Wayland clients now; don't let them find the host X */
 	unsetenv("DISPLAY");
+	ipc_init(socket);
+	config_run_execs();
 	if (startup_cmd)
 		spawn(startup_cmd);
 

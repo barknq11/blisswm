@@ -1,0 +1,8 @@
+# Catppuccin Mocha
+bg       #1e1e2e
+surface  #181825
+border   #313244
+accent   #cba6f7
+text     #cdd6f4
+muted    #7f849c
+urgent   #f38ba8

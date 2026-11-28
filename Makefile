@@ -6,7 +6,7 @@ PKGS = wlroots-0.20 wayland-server xkbcommon libinput
 
 CFLAGS ?= -O2 -g
 CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-          -DWLR_USE_UNSTABLE -D_POSIX_C_SOURCE=200809L -DBLISSWM_VERSION=\"$(VERSION)\" -Ibuild -Isrc \
+          -DWLR_USE_UNSTABLE -D_POSIX_C_SOURCE=200809L -DBLISSWM_VERSION=\"$(VERSION)\" -DBLISSWM_DATADIR=\"$(PREFIX)/share/blisswm\" -Ibuild -Isrc \
           $(shell $(PKG_CONFIG) --cflags $(PKGS))
 LDLIBS  += $(shell $(PKG_CONFIG) --libs $(PKGS)) -lm
 
@@ -15,16 +15,26 @@ WAYLAND_SCANNER   = $(shell $(PKG_CONFIG) --variable=wayland_scanner wayland-sca
 
 # Generated server headers for protocols wlroots doesn't ship enum headers for
 PROTO_HEADERS =
+GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: blisswm
+all: blisswm blissctl
 
 blisswm: $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
-build/%.o: src/%.c src/blisswm.h $(PROTO_HEADERS) | build
+build/%.o: src/%.c src/blisswm.h $(PROTO_HEADERS) $(GEN_HEADERS) | build
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+blissctl: tools/blissctl.c
+	$(CC) -std=c11 -Wall -Wextra -O2 -g $(LDFLAGS) -o $@ $<
+
+# The shipped config doubles as the built-in defaults
+build/default_config.h: config/blisswm.conf | build
+	{ printf 'static const char default_config[] =\n'; \
+	  sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$$/\\n"/' $<; \
+	  printf ';\n'; } > $@
 
 build/%-protocol.h: protocols/%.xml | build
 	$(WAYLAND_SCANNER) server-header $< $@
@@ -33,9 +43,9 @@ build:
 	mkdir -p build
 
 clean:
-	rm -rf build blisswm
+	rm -rf build blisswm blissctl
 
-install: blisswm
+install: blisswm blissctl
 	install -Dm755 blisswm $(DESTDIR)$(PREFIX)/bin/blisswm
 
 .PHONY: all clean install
