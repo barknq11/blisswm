@@ -6,6 +6,7 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/util/edges.h>
@@ -205,6 +206,20 @@ struct bliss_toplevel *toplevel_at(double lx, double ly,
 	return toplevel_from_node(node);
 }
 
+/* Clicking a bar or panel that takes keyboard input focuses it */
+static void focus_layer_at(double lx, double ly) {
+	double sx, sy;
+	struct wlr_scene_node *node = wlr_scene_node_at(&server.scene->tree.node,
+		lx, ly, &sx, &sy);
+	enum node_kind kind;
+	struct bliss_layer *l = node ? owner_from_node(node, &kind) : NULL;
+	if (!l || kind != KIND_LAYER || server.exclusive_layer)
+		return;
+	if (l->surface->current.keyboard_interactive !=
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE)
+		layer_focus(l);
+}
+
 static void set_default_cursor(void) {
 	wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
 }
@@ -355,6 +370,8 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 		&surface, &sx, &sy);
 	if (t)
 		focus(t);
+	else
+		focus_layer_at(server.cursor->x, server.cursor->y);
 
 	/* Mod + left drag moves, Mod + right drag resizes */
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server.seat);

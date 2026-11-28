@@ -7,9 +7,11 @@
 
 static void output_update_geometry(struct bliss_output *o) {
 	wlr_output_layout_get_box(server.output_layout, o->wlr_output, &o->box);
+	/* Bars carve their space back out of usable */
 	o->usable = o->box;
 	wlr_scene_node_set_position(&o->background->node, o->box.x, o->box.y);
 	wlr_scene_rect_set_size(o->background, o->box.width, o->box.height);
+	arrange_layers(o);
 	arrange(o);
 }
 
@@ -36,6 +38,7 @@ static void output_request_state(struct wl_listener *listener, void *data) {
 static void output_destroy(struct wl_listener *listener, void *data) {
 	struct bliss_output *o = wl_container_of(listener, o, destroy);
 
+	layers_destroy_output(o);
 	wl_list_remove(&o->frame.link);
 	wl_list_remove(&o->request_state.link);
 	wl_list_remove(&o->destroy.link);
@@ -98,6 +101,7 @@ void output_new(struct wl_listener *listener, void *data) {
 	if (!o)
 		return;
 	o->wlr_output = wlr_output;
+	wl_list_init(&o->layers);
 	o->workspace = 0;
 	o->mfact = config.mfact;
 	o->nmaster = config.nmaster;

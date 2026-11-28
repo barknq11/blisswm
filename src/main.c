@@ -10,6 +10,7 @@
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_gamma_control_v1.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 #include <wlr/types/wlr_presentation_time.h>
@@ -176,6 +177,10 @@ static void setup(void) {
 	server.new_decoration.notify = xdg_new_decoration;
 	wl_signal_add(&deco->events.new_toplevel_decoration, &server.new_decoration);
 
+	struct wlr_layer_shell_v1 *layer_shell = wlr_layer_shell_v1_create(server.display, 4);
+	server.new_layer_surface.notify = layer_new_surface;
+	wl_signal_add(&layer_shell->events.new_surface, &server.new_layer_surface);
+
 	cursor_init();
 	seat_init();
 }
@@ -190,6 +195,7 @@ static void cleanup(void) {
 	struct wl_listener *listeners[] = {
 		&server.new_output, &server.new_input,
 		&server.new_xdg_toplevel, &server.new_xdg_popup, &server.new_decoration,
+		&server.new_layer_surface,
 		&server.cursor_motion, &server.cursor_motion_absolute,
 		&server.cursor_button, &server.cursor_axis, &server.cursor_frame,
 		&server.request_cursor, &server.request_cursor_shape,

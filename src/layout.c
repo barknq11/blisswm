@@ -165,6 +165,9 @@ void focus(struct bliss_toplevel *t) {
 
 	if (t && !toplevel_visible(t))
 		return;
+	/* A launcher or lock screen keeps the keyboard until it closes */
+	if (server.exclusive_layer)
+		return;
 
 	if (prev && prev != t) {
 		wlr_xdg_toplevel_set_activated(prev->xdg, false);

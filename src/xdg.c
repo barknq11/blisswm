@@ -10,16 +10,24 @@ static bool is_layer(struct wlr_scene_tree *tree) {
 	return false;
 }
 
-/* Walk up from any node in a window's subtree to its bliss_toplevel. The
- * container tree sitting directly in a layer carries the pointer. */
-struct bliss_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
+/* Walk up from any node to whatever owns it: a toplevel or a layer surface.
+ * The tree sitting directly in a scene layer carries the pointer, and its
+ * first member says which kind it is. */
+void *owner_from_node(struct wlr_scene_node *node, enum node_kind *kind) {
 	struct wlr_scene_tree *tree = node->type == WLR_SCENE_NODE_TREE ?
 		wlr_scene_tree_from_node(node) : node->parent;
 	while (tree && tree->node.parent && !is_layer(tree->node.parent))
 		tree = tree->node.parent;
-	if (!tree || !tree->node.parent)
+	if (!tree || !tree->node.parent || !tree->node.data)
 		return NULL;
+	*kind = *(enum node_kind *)tree->node.data;
 	return tree->node.data;
+}
+
+struct bliss_toplevel *toplevel_from_node(struct wlr_scene_node *node) {
+	enum node_kind kind;
+	void *owner = owner_from_node(node, &kind);
+	return owner && kind == KIND_TOPLEVEL ? owner : NULL;
 }
 
 static bool wants_floating(struct bliss_toplevel *t) {
@@ -208,6 +216,7 @@ void xdg_new_toplevel(struct wl_listener *listener, void *data) {
 	if (!t)
 		return;
 	static uint32_t next_id = 1;
+	t->kind = KIND_TOPLEVEL;
 	t->xdg = xdg;
 	t->id = next_id++;
 
@@ -246,14 +255,26 @@ static void popup_commit(struct wl_listener *listener, void *data) {
 	if (!p->xdg->base->initial_commit)
 		return;
 
-	/* Keep menus on screen: constrain to the output, in the root
-	 * toplevel's surface-local coordinates */
+	/* Keep menus on screen: constrain to the output, in the root surface's
+	 * local coordinates */
 	struct wlr_scene_tree *tree = p->xdg->base->data;
-	struct bliss_toplevel *t = toplevel_from_node(&tree->node);
-	if (t && t->output) {
-		struct wlr_box box = t->output->box;
+	enum node_kind kind;
+	void *owner = owner_from_node(&tree->node, &kind);
+	struct bliss_output *o = NULL;
+	struct wlr_scene_node *origin = NULL;
+	if (owner && kind == KIND_TOPLEVEL) {
+		struct bliss_toplevel *t = owner;
+		o = t->output;
+		origin = &t->surface->node;
+	} else if (owner && kind == KIND_LAYER) {
+		struct bliss_layer *l = owner;
+		o = l->output;
+		origin = &l->popups->node;
+	}
+	if (o) {
+		struct wlr_box box = o->box;
 		int lx, ly;
-		wlr_scene_node_coords(&t->surface->node, &lx, &ly);
+		wlr_scene_node_coords(origin, &lx, &ly);
 		box.x -= lx;
 		box.y -= ly;
 		wlr_xdg_popup_unconstrain_from_box(p->xdg, &box);
@@ -268,23 +289,26 @@ static void popup_destroy(struct wl_listener *listener, void *data) {
 	free(p);
 }
 
-void xdg_new_popup(struct wl_listener *listener, void *data) {
-	struct wlr_xdg_popup *xdg_popup = data;
-	struct wlr_xdg_surface *parent = xdg_popup->parent ?
-		wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent) : NULL;
-	if (!parent || !parent->data) {
-		/* Parent isn't one of ours (layer-shell popups come later) */
-		return;
-	}
-
+void popup_create(struct wlr_xdg_popup *xdg_popup, struct wlr_scene_tree *parent) {
 	struct bliss_popup *p = calloc(1, sizeof(*p));
 	if (!p)
 		return;
 	p->xdg = xdg_popup;
-	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent->data, xdg_popup->base);
+	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent, xdg_popup->base);
 
 	p->commit.notify = popup_commit;
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &p->commit);
 	p->destroy.notify = popup_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &p->destroy);
+}
+
+void xdg_new_popup(struct wl_listener *listener, void *data) {
+	struct wlr_xdg_popup *xdg_popup = data;
+	/* Layer-shell popups arrive parentless here; layer.c picks them up
+	 * once the layer surface claims them */
+	struct wlr_xdg_surface *parent = xdg_popup->parent ?
+		wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent) : NULL;
+	if (!parent || !parent->data)
+		return;
+	popup_create(xdg_popup, parent->data);
 }

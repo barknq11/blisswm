@@ -23,13 +23,24 @@
 #define NUM_WORKSPACES 9
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
-/* Scene layers, bottom to top */
+/* Scene layers, bottom to top. LAYER_SHELL_* hold layer-shell surfaces. */
 enum layer {
 	LAYER_BG,
+	LAYER_SHELL_BACKGROUND,
+	LAYER_SHELL_BOTTOM,
 	LAYER_TILE,
 	LAYER_FLOAT,
-	LAYER_FULLSCREEN,
+	LAYER_SHELL_TOP,
+	LAYER_FULLSCREEN, /* above bars, so games and videos cover them */
+	LAYER_SHELL_OVERLAY,
+	LAYER_POPUP,      /* menus of layer surfaces */
 	LAYER_COUNT,
+};
+
+/* First member of everything a scene node's data can point at */
+enum node_kind {
+	KIND_TOPLEVEL = 1,
+	KIND_LAYER,
 };
 
 enum cursor_mode {
@@ -44,7 +55,8 @@ struct bliss_output {
 	struct wlr_scene_output *scene_output;
 	struct wlr_scene_rect *background;
 	struct wlr_box box;   /* full output, layout coords */
-	struct wlr_box usable; /* minus reserved space (bars, later) */
+	struct wlr_box usable; /* minus space reserved by bars */
+	struct wl_list layers; /* bliss_layer.link */
 	int workspace;
 	int nmaster;
 	float mfact;
@@ -55,6 +67,7 @@ struct bliss_output {
 };
 
 struct bliss_toplevel {
+	enum node_kind kind;
 	struct wl_list link;       /* server.toplevels, tiling order */
 	struct wl_list focus_link; /* server.focus_stack, most recent first */
 	struct wlr_xdg_toplevel *xdg;
@@ -83,6 +96,22 @@ struct bliss_toplevel {
 	struct wl_listener set_app_id;
 	struct wl_listener set_decoration_mode;
 	struct wl_listener destroy_decoration;
+};
+
+struct bliss_layer {
+	enum node_kind kind;
+	struct wl_list link; /* bliss_output.layers */
+	struct wlr_layer_surface_v1 *surface;
+	struct wlr_scene_layer_surface_v1 *scene;
+	struct wlr_scene_tree *popups; /* in LAYER_POPUP, kept over the surface */
+	struct bliss_output *output;
+	bool mapped;
+
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener commit;
+	struct wl_listener destroy;
+	struct wl_listener new_popup;
 };
 
 struct bliss_popup {
@@ -132,6 +161,7 @@ struct bliss_server {
 	uint32_t resize_edges;
 
 	struct wlr_seat *seat;
+	struct bliss_layer *exclusive_layer; /* holds the keyboard, e.g. a launcher */
 	struct wl_list keyboards;
 	struct wl_list pointers;
 	uint32_t modkey; /* WLR_MODIFIER_LOGO, or ALT when nested */
@@ -142,6 +172,7 @@ struct bliss_server {
 	struct wl_listener new_xdg_toplevel;
 	struct wl_listener new_xdg_popup;
 	struct wl_listener new_decoration;
+	struct wl_listener new_layer_surface;
 	struct wl_listener cursor_motion;
 	struct wl_listener cursor_motion_absolute;
 	struct wl_listener cursor_button;
@@ -264,6 +295,14 @@ void xdg_new_toplevel(struct wl_listener *listener, void *data);
 void xdg_new_popup(struct wl_listener *listener, void *data);
 void xdg_new_decoration(struct wl_listener *listener, void *data);
 struct bliss_toplevel *toplevel_from_node(struct wlr_scene_node *node);
+void *owner_from_node(struct wlr_scene_node *node, enum node_kind *kind);
+void popup_create(struct wlr_xdg_popup *xdg_popup, struct wlr_scene_tree *parent);
+
+/* layer.c */
+void layer_new_surface(struct wl_listener *listener, void *data);
+void arrange_layers(struct bliss_output *o);
+void layer_focus(struct bliss_layer *l);
+void layers_destroy_output(struct bliss_output *o);
 
 /* input.c */
 void input_new(struct wl_listener *listener, void *data);

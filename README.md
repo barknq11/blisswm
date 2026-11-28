@@ -26,6 +26,10 @@ When nested, the modifier is **Alt** instead of Super so the host session keeps 
 
 Options: `-c <file>` config file, `-s <cmd>` startup command, `-d` debug logging, `-v` version.
 
+Layer-shell clients work: bars (waybar), launchers (rofi, fuzzel), wallpapers
+(swaybg) and notification daemons (mako). Bars reserve their space, fullscreen
+windows cover them, and launchers keep the keyboard until they close.
+
 ## Configuration
 
 blisswm reads `~/.config/blisswm/blisswm.conf`. Without one it uses the built-in
