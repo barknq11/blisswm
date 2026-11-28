@@ -32,6 +32,17 @@ any other window; their menus and tooltips appear where X11 places them.
 In `get windows`, X11 windows have `"xwayland": true` and their WM_CLASS as
 `app_id`, which is also what rules match.
 
+Also supported: pointer locking and raw mouse motion for games, idle
+inhibit (videos keep the screen awake) and idle notify (swayidle), window
+activation (a link click raises the browser), foreign-toplevel (taskbars,
+`rofi -show window`), session lock (swaylock), and tearing for fullscreen
+games when `allow_tearing on` is set in `general`. Tearing applies to games
+that ask for it, or to any window a rule marks with `tearing on`.
+
+Screen sharing and screenshots go through xdg-desktop-portal-wlr. `make install`
+puts `blisswm-portals.conf` where xdg-desktop-portal finds it; when blisswm is
+your session (not nested) it exports its environment to D-Bus at startup.
+
 Layer-shell clients work: bars (waybar), launchers (rofi, fuzzel), wallpapers
 (swaybg) and notification daemons (mako). Bars reserve their space, fullscreen
 windows cover them, and launchers keep the keyboard until they close.
@@ -67,12 +78,12 @@ rule title "Steam*"  { workspace 5 }
 | Section | Settings |
 |---|---|
 | `theme NAME` | gruvbox, everforest, catppuccin, or your own |
-| `general { }` | `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse` |
+| `general { }` | `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
 | `bind KEYS COMMAND` | Modifiers: `Mod`, `Super`, `Alt`, `Ctrl`, `Shift`. `1..9` makes a range, `$n` is the key |
-| `rule app_id\|title PATTERN { }` | `float`, `fullscreen`, `workspace`. Patterns are shell globs |
+| `rule app_id\|title PATTERN { }` | `float`, `fullscreen`, `workspace`, `tearing`. Patterns are shell globs |
 | `exec COMMAND` | Run once at startup |
 
 ### Themes

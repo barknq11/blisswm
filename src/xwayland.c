@@ -112,14 +112,18 @@ static void x11_request_resize(struct wl_listener *listener, void *data) {
 
 static void x11_set_title(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, set_title);
-	if (t->mapped && !t->unmanaged)
+	if (t->mapped && !t->unmanaged) {
+		foreign_toplevel_update(t);
 		ipc_event_window("window_title", t);
+	}
 }
 
 static void x11_set_class(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, set_app_id);
-	if (t->mapped && !t->unmanaged)
+	if (t->mapped && !t->unmanaged) {
+		foreign_toplevel_update(t);
 		ipc_event_window("window_app_id", t);
+	}
 }
 
 static void x11_destroy(struct wl_listener *listener, void *data) {

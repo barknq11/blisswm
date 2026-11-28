@@ -11,6 +11,8 @@ static void output_update_geometry(struct bliss_output *o) {
 	o->usable = o->box;
 	wlr_scene_node_set_position(&o->background->node, o->box.x, o->box.y);
 	wlr_scene_rect_set_size(o->background, o->box.width, o->box.height);
+	wlr_scene_node_set_position(&o->lock_bg->node, o->box.x, o->box.y);
+	wlr_scene_rect_set_size(o->lock_bg, o->box.width, o->box.height);
 	arrange_layers(o);
 	arrange(o);
 }
@@ -20,7 +22,21 @@ static void output_frame(struct wl_listener *listener, void *data) {
 
 	/* The scene only renders when something is damaged, so an idle desktop
 	 * costs nothing here */
-	wlr_scene_output_commit(o->scene_output, NULL);
+	if (!output_wants_tearing(o)) {
+		wlr_scene_output_commit(o->scene_output, NULL);
+	} else if (wlr_scene_output_needs_frame(o->scene_output)) {
+		/* A fullscreen game asked to flip immediately instead of waiting
+		 * for vblank; fall back quietly if the driver can't */
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		if (wlr_scene_output_build_state(o->scene_output, &state, NULL)) {
+			state.tearing_page_flip = true;
+			if (!wlr_output_test_state(o->wlr_output, &state))
+				state.tearing_page_flip = false;
+			wlr_output_commit_state(o->wlr_output, &state);
+		}
+		wlr_output_state_finish(&state);
+	}
 
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -44,6 +60,7 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&o->destroy.link);
 	wl_list_remove(&o->link);
 	wlr_scene_node_destroy(&o->background->node);
+	wlr_scene_node_destroy(&o->lock_bg->node);
 
 	/* Hand orphaned windows to whatever output is left */
 	struct bliss_output *fallback = wl_list_empty(&server.outputs) ? NULL :
@@ -122,6 +139,7 @@ void output_new(struct wl_listener *listener, void *data) {
 	}
 
 	o->background = wlr_scene_rect_create(server.layers[LAYER_BG], 0, 0, config.background);
+	lock_output_added(o);
 
 	struct wlr_output_layout_output *l_output =
 		wlr_output_layout_add_auto(server.output_layout, wlr_output);

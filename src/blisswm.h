@@ -12,6 +12,7 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -22,6 +23,10 @@
 #include <xkbcommon/xkbcommon.h>
 
 #define NUM_WORKSPACES 9
+
+struct wlr_foreign_toplevel_handle_v1;
+struct wlr_ext_foreign_toplevel_handle_v1;
+struct wlr_session_lock_v1;
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 
 /* Scene layers, bottom to top. LAYER_SHELL_* hold layer-shell surfaces. */
@@ -35,6 +40,7 @@ enum layer {
 	LAYER_FULLSCREEN, /* above bars, so games and videos cover them */
 	LAYER_SHELL_OVERLAY,
 	LAYER_POPUP,      /* menus of layer surfaces */
+	LAYER_LOCK,       /* lock screen: covers and blocks everything */
 	LAYER_COUNT,
 };
 
@@ -55,6 +61,7 @@ struct bliss_output {
 	struct wlr_output *wlr_output;
 	struct wlr_scene_output *scene_output;
 	struct wlr_scene_rect *background;
+	struct wlr_scene_rect *lock_bg; /* shown while the session is locked */
 	struct wlr_box box;   /* full output, layout coords */
 	struct wlr_box usable; /* minus space reserved by bars */
 	struct wl_list layers; /* bliss_layer.link */
@@ -78,6 +85,10 @@ struct bliss_toplevel {
 		struct wlr_xwayland_surface *xwayland;
 	};
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	/* Taskbars and window switchers see us through these */
+	struct wlr_foreign_toplevel_handle_v1 *foreign;
+	struct wlr_ext_foreign_toplevel_handle_v1 *ext_foreign;
+	bool tearing; /* a rule asked for tearing when fullscreen */
 
 	struct wlr_scene_tree *scene;   /* container: borders + surface */
 	struct wlr_scene_tree *surface; /* client surface tree; NULL while an X11 window is unmapped */
@@ -107,6 +118,10 @@ struct bliss_toplevel {
 	struct wl_listener dissociate;
 	struct wl_listener request_configure;
 	struct wl_listener request_activate;
+	/* foreign-toplevel requests */
+	struct wl_listener foreign_activate;
+	struct wl_listener foreign_close;
+	struct wl_listener foreign_fullscreen;
 };
 
 struct bliss_layer {
@@ -173,6 +188,8 @@ struct bliss_server {
 	uint32_t resize_edges;
 
 	struct wlr_seat *seat;
+	bool locked; /* stays true if the lock client dies before unlocking */
+	struct wlr_session_lock_v1 *lock;
 	struct bliss_layer *exclusive_layer; /* holds the keyboard, e.g. a launcher */
 	struct wl_list keyboards;
 	struct wl_list pointers;
@@ -214,6 +231,7 @@ struct bliss_rule {
 	int floating;   /* -1 unset */
 	int fullscreen; /* -1 unset */
 	int workspace;  /* -1 unset, else 0-based */
+	int tearing;    /* -1 unset */
 };
 
 /* Colour roles shared by blisswm and the suite */
@@ -235,6 +253,7 @@ struct bliss_config {
 	float mfact;
 	int nmaster;
 	bool focus_follows_mouse;
+	bool allow_tearing;
 
 	char *theme_name;
 	struct bliss_theme theme;
@@ -327,6 +346,21 @@ bool toplevel_wants_fullscreen(struct bliss_toplevel *t);
 /* xwayland.c */
 void xwayland_init(void);
 void xwayland_finish(void);
+
+/* protocols.c: constraints, idle, activation, foreign-toplevel, lock, tearing */
+void protocols_init(void);
+void protocols_finish(void);
+void pointer_motion(struct wlr_pointer *pointer, uint32_t time_msec,
+	double dx, double dy, double unaccel_dx, double unaccel_dy);
+void pointer_constraint_focus(struct wlr_surface *surface);
+void idle_activity(void);
+void idle_update_inhibit(void);
+void foreign_toplevel_map(struct bliss_toplevel *t);
+void foreign_toplevel_unmap(struct bliss_toplevel *t);
+void foreign_toplevel_update(struct bliss_toplevel *t);
+void foreign_toplevel_activated(struct bliss_toplevel *t, bool activated);
+bool output_wants_tearing(struct bliss_output *o);
+void lock_output_added(struct bliss_output *o);
 
 /* layer.c */
 void layer_new_surface(struct wl_listener *listener, void *data);

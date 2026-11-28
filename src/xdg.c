@@ -89,14 +89,18 @@ static void toplevel_unmap(struct wl_listener *listener, void *data) {
 
 static void toplevel_set_title(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, set_title);
-	if (t->mapped)
+	if (t->mapped) {
+		foreign_toplevel_update(t);
 		ipc_event_window("window_title", t);
+	}
 }
 
 static void toplevel_set_app_id(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, set_app_id);
-	if (t->mapped)
+	if (t->mapped) {
+		foreign_toplevel_update(t);
 		ipc_event_window("window_app_id", t);
+	}
 }
 
 static void toplevel_destroy(struct wl_listener *listener, void *data) {

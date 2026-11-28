@@ -41,6 +41,7 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 	struct wlr_keyboard_key_event *event = data;
 	uint32_t keycode = event->keycode + 8;
 	bool handled = false;
+	idle_activity();
 
 	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
@@ -56,7 +57,8 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 		xkb_layout_index_t layout = xkb_state_key_get_layout(state, keycode);
 		nsyms = xkb_keymap_key_get_syms_by_level(kb->wlr_keyboard->keymap,
 			keycode, layout, 0, &syms);
-		for (int i = 0; i < nsyms && !handled; i++)
+		/* While locked, nothing but the locker sees keys */
+		for (int i = 0; i < nsyms && !handled && !server.locked; i++)
 			handled = handle_keybinding(mods, syms[i]);
 	}
 
@@ -347,18 +349,22 @@ static void process_motion(uint32_t time, bool real_motion) {
 
 static void cursor_motion(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_motion_event *event = data;
-	wlr_cursor_move(server.cursor, &event->pointer->base, event->delta_x, event->delta_y);
+	idle_activity();
+	pointer_motion(event->pointer, event->time_msec, event->delta_x, event->delta_y,
+		event->unaccel_dx, event->unaccel_dy);
 	process_motion(event->time_msec, true);
 }
 
 static void cursor_motion_absolute(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_motion_absolute_event *event = data;
+	idle_activity();
 	wlr_cursor_warp_absolute(server.cursor, &event->pointer->base, event->x, event->y);
 	process_motion(event->time_msec, true);
 }
 
 static void cursor_button(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_button_event *event = data;
+	idle_activity();
 
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (server.cursor_mode != CURSOR_PASSTHROUGH) {
@@ -398,6 +404,7 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 
 static void cursor_axis(struct wl_listener *listener, void *data) {
 	struct wlr_pointer_axis_event *event = data;
+	idle_activity();
 	wlr_seat_pointer_notify_axis(server.seat, event->time_msec, event->orientation,
 		event->delta, event->delta_discrete, event->source, event->relative_direction);
 }
@@ -450,6 +457,7 @@ static void pointer_focus_change(struct wl_listener *listener, void *data) {
 	struct wlr_seat_pointer_focus_change_event *event = data;
 	if (!event->new_surface && server.cursor_mode == CURSOR_PASSTHROUGH)
 		set_default_cursor();
+	pointer_constraint_focus(event->new_surface);
 }
 
 static void request_set_selection(struct wl_listener *listener, void *data) {

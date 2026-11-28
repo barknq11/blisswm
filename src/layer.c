@@ -25,6 +25,8 @@ static bool layer_showing(struct bliss_layer *l) {
 }
 
 void layer_focus(struct bliss_layer *l) {
+	if (server.locked)
+		return;
 	/* Drop the window's focus (and its border colour) first */
 	focus(NULL);
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server.seat);

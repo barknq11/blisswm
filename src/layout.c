@@ -64,6 +64,7 @@ void toplevel_set_floating(struct bliss_toplevel *t, bool floating) {
 void toplevel_set_fullscreen(struct bliss_toplevel *t, bool fullscreen) {
 	t->fullscreen = fullscreen;
 	toplevel_send_fullscreen(t, fullscreen);
+	foreign_toplevel_update(t);
 	for (int i = 0; i < 4; i++)
 		wlr_scene_node_set_enabled(&t->border[i]->node, !fullscreen);
 	toplevel_reparent(t);
@@ -133,6 +134,7 @@ void arrange(struct bliss_output *o) {
 	}
 	tile(o);
 	pointer_refocus();
+	idle_update_inhibit();
 }
 
 void arrange_all(void) {
@@ -167,12 +169,16 @@ void focus(struct bliss_toplevel *t) {
 
 	if (t && (t->unmanaged || !toplevel_visible(t)))
 		return;
+	/* The lock screen owns the keyboard until it unlocks */
+	if (server.locked)
+		return;
 	/* A launcher or lock screen keeps the keyboard until it closes */
 	if (server.exclusive_layer)
 		return;
 
 	if (prev && prev != t) {
 		toplevel_set_activated(prev, false);
+		foreign_toplevel_activated(prev, false);
 		for (int i = 0; i < 4; i++)
 			wlr_scene_rect_set_color(prev->border[i], config.border_inactive);
 	}
@@ -192,6 +198,7 @@ void focus(struct bliss_toplevel *t) {
 	if (prev == t)
 		return;
 	toplevel_set_activated(t, true);
+	foreign_toplevel_activated(t, true);
 	struct wlr_keyboard *kb = wlr_seat_get_keyboard(seat);
 	if (kb)
 		wlr_seat_keyboard_notify_enter(seat, toplevel_surface(t),
@@ -250,6 +257,7 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 		toplevel_set_fullscreen(t, true);
 
 	arrange(o);
+	foreign_toplevel_map(t);
 	ipc_event_window("window_open", t);
 	/* A rule may have sent it to a workspace that isn't showing */
 	if (toplevel_visible(t))
@@ -269,6 +277,7 @@ void toplevel_unmapped(struct bliss_toplevel *t) {
 	wlr_scene_node_set_enabled(&t->scene->node, false);
 
 	ipc_event_window("window_close", t);
+	foreign_toplevel_unmap(t);
 	arrange(t->output);
 	if (was_focused)
 		focus(focus_top(t->output));

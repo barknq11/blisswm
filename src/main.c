@@ -208,12 +208,14 @@ static void setup(void) {
 
 	cursor_init();
 	seat_init();
+	protocols_init();
 }
 
 static void cleanup(void) {
 	xwayland_finish();
 	wl_display_destroy_clients(server.display);
 	ipc_finish();
+	protocols_finish();
 	wl_event_source_remove(sigint_source);
 	wl_event_source_remove(sigterm_source);
 
@@ -300,6 +302,14 @@ int main(int argc, char *argv[]) {
 	unsetenv("DISPLAY");
 	xwayland_init();
 	ipc_init(socket);
+	/* Portals (screen sharing, screenshots) and other D-Bus services need
+	 * to know where we are. Not when nested: that would point the host
+	 * session's screen sharing at us. */
+	if (!server.nested) {
+		setenv("XDG_SESSION_TYPE", "wayland", true);
+		spawn("dbus-update-activation-environment --systemd "
+			"WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE BLISSWM_SOCKET");
+	}
 	config_run_execs();
 	if (startup_cmd)
 		spawn(startup_cmd);

@@ -47,5 +47,12 @@ clean:
 
 install: blisswm blissctl
 	install -Dm755 blisswm $(DESTDIR)$(PREFIX)/bin/blisswm
+	install -Dm755 blissctl $(DESTDIR)$(PREFIX)/bin/blissctl
+	install -Dm644 config/blisswm.conf $(DESTDIR)$(PREFIX)/share/blisswm/blisswm.conf
+	install -Dm644 config/blisswm-portals.conf \
+		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf
+	for t in themes/*.theme; do \
+		install -Dm644 $$t $(DESTDIR)$(PREFIX)/share/blisswm/$$t; \
+	done
 
 .PHONY: all clean install

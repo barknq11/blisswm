@@ -500,6 +500,8 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 			ok = parse_int(n, 0, 16, &c->nmaster, err);
 		else if (!strcmp(k, "focus_follows_mouse"))
 			ok = parse_bool(n, &c->focus_follows_mouse, err);
+		else if (!strcmp(k, "allow_tearing"))
+			ok = parse_bool(n, &c->allow_tearing, err);
 		else
 			ok = unknown(n, "general setting", err);
 		if (!ok)
@@ -691,7 +693,7 @@ static bool parse_bind(struct bliss_config *c, const char *src, struct node *n, 
 }
 
 static bool parse_rule(struct bliss_config *c, struct node *n, char **err) {
-	struct bliss_rule r = {.floating = -1, .fullscreen = -1, .workspace = -1};
+	struct bliss_rule r = {.floating = -1, .fullscreen = -1, .workspace = -1, .tearing = -1};
 	if (n->nargs < 3 || (n->nargs - 1) % 2)
 		return parse_error(err, n->line, "rule wants app_id or title patterns, then a { } block");
 	for (size_t i = 1; i + 1 < n->nargs; i += 2) {
@@ -717,6 +719,9 @@ static bool parse_rule(struct bliss_config *c, struct node *n, char **err) {
 		} else if (!strcmp(s->args[0], "fullscreen")) {
 			ok = parse_bool(s, &b, err);
 			r.fullscreen = b;
+		} else if (!strcmp(s->args[0], "tearing")) {
+			ok = parse_bool(s, &b, err);
+			r.tearing = b;
 		} else if (!strcmp(s->args[0], "workspace")) {
 			int ws;
 			ok = parse_int(s, 1, NUM_WORKSPACES, &ws, err);
@@ -1057,5 +1062,7 @@ void apply_rules(struct bliss_toplevel *t) {
 			t->fullscreen = r->fullscreen;
 		if (r->workspace >= 0)
 			t->workspace = r->workspace;
+		if (r->tearing >= 0)
+			t->tearing = r->tearing;
 	}
 }
