@@ -25,6 +25,9 @@
 #define ICON_OFFLINE     ""
 #define ICON_SCHEDULE    ""
 #define ICON_CALENDAR    ""
+#define ICON_BRIGHT_LOW  "\xee\x86\xad" /* brightness_low */
+#define ICON_BRIGHT_MID  "\xee\x86\xae" /* brightness_medium */
+#define ICON_BRIGHT_HIGH "\xee\x86\xac" /* brightness_high */
 
 static PangoFontDescription *text_font, *icon_font;
 
@@ -145,6 +148,16 @@ static int draw_volume(struct bar_output *o, cairo_t *cr, int right) {
 	return module(o, cr, right, MOD_VOLUME, icon, buf, bar.theme.text);
 }
 
+static int draw_brightness(struct bar_output *o, cairo_t *cr, int right) {
+	if (!bar.bright_ok)
+		return right;
+	char buf[16];
+	snprintf(buf, sizeof(buf), "%d%%", bar.brightness);
+	const char *icon = bar.brightness < 34 ? ICON_BRIGHT_LOW :
+		bar.brightness < 67 ? ICON_BRIGHT_MID : ICON_BRIGHT_HIGH;
+	return module(o, cr, right, MOD_BRIGHTNESS, icon, buf, bar.theme.text);
+}
+
 static int draw_network(struct bar_output *o, cairo_t *cr, int right) {
 	if (!bar.net_up)
 		return module(o, cr, right, MOD_NETWORK, ICON_OFFLINE, "offline", bar.theme.muted);
@@ -206,6 +219,7 @@ void draw_output(struct bar_output *o, cairo_t *cr) {
 	int right = o->width;
 	right = draw_clock(o, cr, right);
 	right = draw_volume(o, cr, right);
+	right = draw_brightness(o, cr, right);
 	right = draw_network(o, cr, right);
 	draw_tray(o, cr, right - 4);
 }
@@ -233,6 +247,9 @@ void hit_click(enum module m, int index, uint32_t button) {
 			bar.net_show_ip = !bar.net_show_ip;
 			bar_redraw();
 		}
+		break;
+	case MOD_BRIGHTNESS:
+		brightness_refresh();
 		break;
 	case MOD_CLOCK:
 		bar.clock_show_date = !bar.clock_show_date;
@@ -267,6 +284,9 @@ void hit_scroll(enum module m, int index, int steps) {
 	case MOD_NETWORK:
 		bar.net_show_ip = !bar.net_show_ip;
 		bar_redraw();
+		break;
+	case MOD_BRIGHTNESS:
+		brightness_set(bar.brightness - 5 * steps);
 		break;
 	case MOD_CLOCK:
 		bar.clock_show_date = !bar.clock_show_date;

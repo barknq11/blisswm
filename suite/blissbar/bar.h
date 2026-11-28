@@ -7,7 +7,7 @@
 #include <wayland-client.h>
 
 #define BAR_HEIGHT 30
-#define MAX_WORKSPACES 9
+#define MAX_WORKSPACES 10
 #define MAX_HITS 32
 
 struct color {
@@ -25,6 +25,7 @@ enum module {
 	MOD_WORKSPACE, /* index = workspace number */
 	MOD_NETWORK,
 	MOD_VOLUME,
+	MOD_BRIGHTNESS,
 	MOD_CLOCK,
 	MOD_TRAY, /* index = tray item */
 };
@@ -125,6 +126,10 @@ struct bar {
 	char net_iface[32], net_ssid[64], net_ip[64];
 	bool net_show_ip;
 
+	/* Monitor brightness over DDC/CI */
+	bool bright_ok;
+	int brightness; /* percent */
+
 	bool clock_show_date;
 
 	/* Pointer */
@@ -169,6 +174,13 @@ void audio_readable(void);
 bool audio_running(void);
 void audio_set_volume(int percent);
 void audio_toggle_mute(void);
+
+/* brightness.c: ddcutil in the background, one call at a time */
+int brightness_init(void);
+int brightness_fd(void); /* the running call's output, or -1 */
+void brightness_readable(void);
+void brightness_set(int percent);
+void brightness_refresh(void);
 
 /* tray.c */
 extern struct tray_item tray_items[MAX_TRAY_ITEMS];

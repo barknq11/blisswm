@@ -58,7 +58,7 @@ nothing per frame; fullscreen windows skip it entirely. Turn it off with
 ## The suite: blissbar
 
 `blissbar` is the blisswm bar: square workspace cells on the left, tray icons,
-network, volume and clock on the right, in the colours of the current theme (switching
+network, monitor brightness, volume and clock on the right, in the colours of the current theme (switching
 theme recolours it at once). It reserves its own space at the top of every
 output. The default config starts it with `exec blissbar`.
 
@@ -67,6 +67,7 @@ Everything on it answers the pointer:
 | | Click | Right-click | Wheel |
 |---|---|---|---|
 | Workspaces | go there | | next / previous |
+| Brightness | read it again from the monitor | | ±5% |
 | Volume | mute | pavucontrol | ±5% |
 | Network | show IP | nm-connection-editor | show IP |
 | Clock | show date | | show date |
@@ -75,6 +76,13 @@ Everything on it answers the pointer:
 It redraws only when something changes: blisswm's IPC for workspaces,
 `pactl subscribe` for volume (PulseAudio or PipeWire), netlink for the
 network, and a timer on the minute for the clock.
+
+Brightness is the monitor's own backlight over DDC/CI, through `ddcutil`
+(you need access to `/dev/i2c-*`: the `i2c` group, or the uaccess rule
+ddcutil ships). Each call takes a quarter second, so they run in the
+background one at a time and the bar shows the new value at once. The
+monitor's bus is found once and cached. For keys, `pkill -USR1 -x blissbar`
+and `-USR2` step it up and down 10%.
 
 The tray speaks StatusNotifierItem (Discord, Steam, Telegram, blueman, nm-applet
 with `--indicator`...). blissbar runs the tray watcher itself when nothing else
@@ -180,11 +188,13 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 |---|---|
 | `spawn CMD` | Run a shell command |
 | `close` | Close the focused window |
-| `focus next\|prev`, `swap next\|prev`, `zoom` | Move focus, swap windows, swap with master |
+| `focus DIR`, `swap DIR`, `zoom` | Move focus, swap windows, swap with master. DIR is `next`, `prev` (tiling order) or `left`, `right`, `up`, `down` (on screen) |
 | `master_ratio +0.05\|-0.05\|0.6` | Adjust or set the master area |
 | `master_count +1\|-1\|2` | Adjust or set how many windows share the master area |
 | `float on\|off\|toggle`, `fullscreen on\|off\|toggle` | |
-| `workspace N\|next\|prev`, `move_to_workspace N` | |
+| `center` | Centre a floating window |
+| `kill` | End the focused window's process, for apps that ignore `close` |
+| `workspace N\|next\|prev\|back`, `move_to_workspace N [follow]` | Ten workspaces. `back` returns to the previous one; `follow` goes along with the window |
 | `theme NAME`, `reload`, `quit` | |
 | `get windows\|focused\|workspaces\|outputs\|theme\|version` | Query state as JSON |
 
@@ -208,7 +218,7 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 
 | Keys | Action |
 |---|---|
-| Mod+Return | Terminal (kitty) |
+| Mod+Return | Terminal (alacritty) |
 | Mod+d | Launcher (rofi) |
 | Mod+q | Close window |
 | Mod+j / Mod+k | Focus next / previous |
@@ -219,6 +229,7 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 | Mod+space, Mod+Shift+space | Toggle floating |
 | Mod+f | Toggle fullscreen |
 | Mod+1..9 | Switch workspace |
+| Mod+wheel | Next / previous workspace |
 | Mod+Shift+1..9 | Move window to workspace |
 | Mod+drag left | Tiled: drag to another slot (windows trade places as you go). Floating: move |
 | Mod+drag right | Tiled: drag the master/stack split. Floating: resize |

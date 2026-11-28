@@ -542,6 +542,13 @@ static void handle_signal(int sig) {
 	bar.running = false;
 }
 
+/* `pkill -USR1 blissbar` / `-USR2`: brightness up / down 10%, for keys */
+static volatile sig_atomic_t bright_steps;
+
+static void handle_brightness_signal(int sig) {
+	bright_steps += sig == SIGUSR1 ? 1 : -1;
+}
+
 #ifdef BLISSBAR_TEST
 /* Test builds: commands on stdin stand in for the pointer.
  *   open        right-click the first tray item
@@ -580,6 +587,9 @@ int main(int argc, char *argv[]) {
 	struct sigaction sa = {.sa_handler = handle_signal};
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
+	struct sigaction bright_sa = {.sa_handler = handle_brightness_signal};
+	sigaction(SIGUSR1, &bright_sa, NULL);
+	sigaction(SIGUSR2, &bright_sa, NULL);
 
 	wl_list_init(&bar.outputs);
 	bar.theme = fallback_theme;
@@ -601,6 +611,7 @@ int main(int argc, char *argv[]) {
 	int net_fd = net_init();
 	int clock_fd = clock_timer();
 	int tray_fd = tray_init();
+	brightness_init();
 	struct bliss_events events = {0};
 
 	bar.running = true;
@@ -608,6 +619,12 @@ int main(int argc, char *argv[]) {
 	while (bar.running) {
 		/* sd-bus may hold messages it read already, which poll can't see */
 		tray_dispatch();
+		/* Here, not after poll: the signal interrupts poll and we loop */
+		if (bright_steps) {
+			int steps = bright_steps;
+			bright_steps = 0;
+			brightness_set(bar.brightness + 10 * steps);
+		}
 		while (wl_display_prepare_read(bar.display) != 0)
 			wl_display_dispatch_pending(bar.display);
 		wl_display_flush(bar.display);
@@ -619,6 +636,7 @@ int main(int argc, char *argv[]) {
 			{net_fd, POLLIN, 0},
 			{clock_fd, POLLIN, 0},
 			{tray_fd, (short)tray_poll_events(), 0},
+			{brightness_fd(), POLLIN, 0},
 #ifdef BLISSBAR_TEST
 			{STDIN_FILENO, POLLIN, 0},
 #endif
@@ -658,8 +676,10 @@ int main(int argc, char *argv[]) {
 			net_readable();
 		/* Also on timeouts: sd-bus has its own timers for pending calls */
 		tray_dispatch();
-#ifdef BLISSBAR_TEST
 		if (fds[6].revents)
+			brightness_readable();
+#ifdef BLISSBAR_TEST
+		if (fds[7].revents)
 			test_command();
 #endif
 		if (fds[4].revents) {
@@ -675,6 +695,8 @@ int main(int argc, char *argv[]) {
 				ipc_connect();
 			if (!audio_running())
 				audio_fd = audio_init();
+			/* Catch changes made with the monitor's own buttons */
+			brightness_refresh();
 			bar_redraw();
 		}
 	}
