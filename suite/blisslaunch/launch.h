@@ -26,13 +26,16 @@ struct app {
 	int launches;  /* from history */
 };
 
-enum result_kind { RESULT_APP, RESULT_RUN, RESULT_MATH };
+enum result_kind { RESULT_APP, RESULT_RUN, RESULT_MATH, RESULT_POWER, RESULT_CLIP };
 
 struct result {
 	enum result_kind kind;
 	struct app *app;
+	int index; /* power action or clip */
 	int score;
 };
+
+enum mode { MODE_APPS, MODE_POWER, MODE_CLIPBOARD };
 
 struct launch {
 	struct wl_display *display;
@@ -72,6 +75,8 @@ struct launch {
 	int nresults;
 	int selected, scroll;
 	char math[64]; /* the answer, when the query is arithmetic */
+	enum mode mode;
+	int armed; /* power action waiting for a second Enter, or -1 */
 
 	double pointer_x, pointer_y;
 	double scroll_acc;
@@ -90,6 +95,15 @@ void apps_free(void);
 void results_update(void);
 void result_activate(int index);
 cairo_surface_t *app_icon(struct app *a);
+
+/* modes.c: --power and --clipboard */
+void modes_load(void);
+void modes_free(void);
+void modes_results(const char *query);
+bool modes_activate(struct result *r); /* false: waiting for a second Enter */
+void modes_delete(int result);
+const char *clip_text(int index, char *out, size_t len);
+bool clip_is_image(int index);
 
 /* draw.c */
 struct box {

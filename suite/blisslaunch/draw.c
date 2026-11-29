@@ -2,6 +2,7 @@
 #include <pango/pangocairo.h>
 #include <string.h>
 
+#include "../common/power.h"
 #include "launch.h"
 
 /* A square box a little above the middle of the screen: the query on top,
@@ -17,6 +18,8 @@
 #define GLYPH_SEARCH "\xee\xa2\xb6"
 #define GLYPH_TERMINAL "\xee\x97\x8c" /* chevron_right, like the > */
 #define GLYPH_CALCULATE "\xee\xa9\x9f"
+#define GLYPH_CLIPBOARD "\xee\x85\x8f" /* content_paste */
+#define GLYPH_IMAGE "\xee\x8f\xb4"     /* image */
 
 static PangoFontDescription *font, *small_font, *icon_font;
 
@@ -97,6 +100,28 @@ static void draw_row(cairo_t *cr, struct result *r, int x, int y, bool selected)
 		int w = text(cr, small_font, "run", tx, y, ROW_HEIGHT, 0, dim, false);
 		text(cr, font, *cmd ? cmd : "type a command", tx + w + 10, y, ROW_HEIGHT,
 			room - w - 10, *cmd ? fg : dim, false);
+	} else if (r->kind == RESULT_POWER) {
+		const struct power_action *a = &power_actions[r->index];
+		bool armed = L.armed == r->index;
+		if (armed) {
+			theme_set_color(cr, th->urgent);
+			cairo_rectangle(cr, x + 1, y, BOX_WIDTH - 2, ROW_HEIGHT);
+			cairo_fill(cr);
+			fg = dim = th->bg;
+		}
+		text(cr, icon_font, a->icon, x + PAD + 4, y, ROW_HEIGHT, 0,
+			selected || armed ? fg : th->accent, true);
+		int w = text(cr, font, a->label, tx, y, ROW_HEIGHT, room, fg, false);
+		if (armed && w + 12 < room)
+			text(cr, small_font, "Enter again to confirm", tx + w + 12, y, ROW_HEIGHT, 0,
+				dim, false);
+	} else if (r->kind == RESULT_CLIP) {
+		bool image = clip_is_image(r->index);
+		text(cr, icon_font, image ? GLYPH_IMAGE : GLYPH_CLIPBOARD, x + PAD + 4, y, ROW_HEIGHT,
+			0, dim, true);
+		char line[512];
+		text(cr, font, clip_text(r->index, line, sizeof(line)), tx, y, ROW_HEIGHT, room,
+			image ? dim : fg, false);
 	} else {
 		text(cr, icon_font, GLYPH_CALCULATE, x + PAD + 4, y, ROW_HEIGHT, 0, fg, true);
 		char line[96];
@@ -126,7 +151,13 @@ void launcher_draw(cairo_t *cr) {
 	cairo_fill(cr);
 
 	/* The query, with a square caret after it */
-	text(cr, icon_font, GLYPH_SEARCH, b.x + PAD, b.y, INPUT_HEIGHT, 0, th->muted, true);
+	const char *glyph = L.mode == MODE_POWER ? POWER_ICON :
+		L.mode == MODE_CLIPBOARD ? GLYPH_CLIPBOARD : GLYPH_SEARCH;
+	const char *hint = L.mode == MODE_POWER ? "lock, suspend, log out, reboot, shut down" :
+		L.mode == MODE_CLIPBOARD ? (L.nresults ? "clipboard history; Shift+Del forgets" :
+			"the clipboard history is empty") :
+		"apps, > command, or 2+2";
+	text(cr, icon_font, glyph, b.x + PAD, b.y, INPUT_HEIGHT, 0, th->muted, true);
 	int qx = b.x + PAD + ICON_SIZE + 12;
 	int room = b.width - (qx - b.x) - PAD - 10;
 	int w = 0;
@@ -134,7 +165,7 @@ void launcher_draw(cairo_t *cr) {
 		w = text(cr, font, L.query, qx, b.y, INPUT_HEIGHT, room, th->text, false);
 	else
 		/* After the caret, so it doesn't sit on the first letter */
-		text(cr, font, "apps, > command, or 2+2", qx + 8, b.y, INPUT_HEIGHT, room - 8,
+		text(cr, font, hint, qx + 8, b.y, INPUT_HEIGHT, room - 8,
 			th->muted, false);
 	theme_set_color(cr, th->accent);
 	cairo_rectangle(cr, qx + (w < room ? w : room) + 2, b.y + (INPUT_HEIGHT - 20) / 2.0, 2, 20);

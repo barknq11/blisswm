@@ -445,6 +445,7 @@ bool menu_open(struct tray_item *it, struct bar_output *o, int anchor_x, uint32_
 	if (!it->menu_path || !o || !o->layer)
 		return false;
 	menu_close();
+	panel_close();
 	if (!font)
 		font = pango_font_description_from_string(MENU_FONT);
 	menu.open = true;

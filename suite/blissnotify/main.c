@@ -17,8 +17,8 @@
 
 /* blissnotify: the blisswm suite's notification daemon.
  *
- * `blissnotify` runs it; `blissnotify dnd [on|off|toggle]`, `restore` and
- * `dismiss` talk to the running one. */
+ * `blissnotify` runs it; `blissnotify dnd [on|off|toggle]`, `restore`,
+ * `dismiss` and `clear` talk to the running one. */
 
 struct notify notify;
 
@@ -376,7 +376,7 @@ static void handle_signal(int sig) {
 int main(int argc, char *argv[]) {
 	if (argc > 1) {
 		if (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
-			printf("usage: blissnotify [dnd [on|off|toggle] | restore | dismiss]\n"
+			printf("usage: blissnotify [dnd [on|off|toggle] | restore | dismiss | clear]\n"
 				"Without arguments, runs the notification daemon.\n");
 			return 0;
 		}

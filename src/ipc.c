@@ -22,7 +22,8 @@ enum {
 	EV_FOCUS = 1 << 2,
 	EV_RELOAD = 1 << 3,
 	EV_OUTPUT = 1 << 4,
-	EV_ALL = EV_WORKSPACE | EV_WINDOW | EV_FOCUS | EV_RELOAD | EV_OUTPUT,
+	EV_KEYBOARD = 1 << 5,
+	EV_ALL = EV_WORKSPACE | EV_WINDOW | EV_FOCUS | EV_RELOAD | EV_OUTPUT | EV_KEYBOARD,
 };
 
 struct ipc_client {
@@ -113,6 +114,8 @@ static uint32_t event_mask(const char *name) {
 		return EV_RELOAD;
 	if (!strcmp(name, "output"))
 		return EV_OUTPUT;
+	if (!strcmp(name, "keyboard"))
+		return EV_KEYBOARD;
 	return 0;
 }
 
@@ -130,7 +133,7 @@ static void handle_line(struct ipc_client *c, char *line) {
 		if (bad) {
 			sb_puts(&reply, "{\"ok\":false,\"error\":");
 			struct strbuf e = {0};
-			sb_printf(&e, "unknown event '%s' (workspace, window, focus, reload)", bad);
+			sb_printf(&e, "unknown event '%s' (workspace, window, focus, reload, output, keyboard)", bad);
 			sb_json_str(&reply, e.data);
 			sb_free(&e);
 			sb_puts(&reply, "}");
@@ -244,6 +247,17 @@ void ipc_event_output_power(struct bliss_output *o) {
 	sb_json_str(&sb, o->wlr_output->name);
 	sb_printf(&sb, ",\"power\":%s}", o->powered ? "true" : "false");
 	broadcast(EV_OUTPUT, &sb);
+	sb_free(&sb);
+}
+
+void ipc_event_keyboard(void) {
+	if (!anyone_listening(EV_KEYBOARD))
+		return;
+	struct strbuf sb = {0};
+	sb_puts(&sb, "{\"event\":\"keyboard\",\"keyboard\":");
+	json_keyboard(&sb);
+	sb_puts(&sb, "}");
+	broadcast(EV_KEYBOARD, &sb);
 	sb_free(&sb);
 }
 

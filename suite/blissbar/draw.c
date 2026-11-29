@@ -1,14 +1,17 @@
 #define _POSIX_C_SOURCE 200809L
+#include <ctype.h>
 #include <pango/pangocairo.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
 
 #include "../common/ipc.h"
+#include "../common/power.h"
 #include "bar.h"
 
-/* Layout: square workspace cells on the left; network, volume and clock on
- * the right. Everything you can point at lights up under the pointer. */
+/* Layout: square workspace cells on the left; network, volume, clock and
+ * the power button on the right. Everything you can point at lights up
+ * under the pointer, and stays lit while the panel it opened is up. */
 
 #define TEXT_FONT "JetBrainsMono Nerd Font 10"
 #define ICON_FONT "Material Symbols Outlined 15"
@@ -24,6 +27,9 @@
 #define ICON_OFFLINE     ""
 #define ICON_SCHEDULE    ""
 #define ICON_CALENDAR    ""
+#define ICON_LAYOUT      "\xee\xa2\x94" /* language (a globe) */
+#define ICON_BELL        "\xee\x9f\xb4" /* notifications */
+#define ICON_BELL_OFF    "\xee\x9f\xb6" /* notifications_off */
 #define ICON_BRIGHT_LOW  "\xee\x86\xad" /* brightness_low */
 #define ICON_BRIGHT_MID  "\xee\x86\xae" /* brightness_medium */
 #define ICON_BRIGHT_HIGH "\xee\x86\xac" /* brightness_high */
@@ -61,7 +67,15 @@ static void add_hit(struct bar_output *o, int x, int width, enum module m, int i
 		o->hits[o->nhits++] = (struct hit){x, width, m, index};
 }
 
+static enum panel_id module_panel(enum module m) {
+	return m == MOD_CLOCK ? PANEL_CALENDAR : m == MOD_BELL ? PANEL_HISTORY :
+		m == MOD_POWER ? PANEL_POWER : PANEL_NONE;
+}
+
+/* Under the pointer, or its panel is open */
 static bool hovered(struct bar_output *o, enum module m, int index) {
+	if (module_panel(m) != PANEL_NONE && panel_open_id() == module_panel(m))
+		return true;
 	return bar.pointer_output == o && bar.hover_module == m && bar.hover_index == index;
 }
 
@@ -135,6 +149,10 @@ static int draw_clock(struct bar_output *o, cairo_t *cr, int right) {
 		bar.clock_show_date ? ICON_CALENDAR : ICON_SCHEDULE, buf, bar.theme.text);
 }
 
+static int draw_power(struct bar_output *o, cairo_t *cr, int right) {
+	return module(o, cr, right, MOD_POWER, POWER_ICON, NULL, bar.theme.text);
+}
+
 static int draw_volume(struct bar_output *o, cairo_t *cr, int right) {
 	if (!bar.audio_ok)
 		return right;
@@ -155,6 +173,28 @@ static int draw_brightness(struct bar_output *o, cairo_t *cr, int right) {
 	const char *icon = bar.brightness < 34 ? ICON_BRIGHT_LOW :
 		bar.brightness < 67 ? ICON_BRIGHT_MID : ICON_BRIGHT_HIGH;
 	return module(o, cr, right, MOD_BRIGHTNESS, icon, buf, bar.theme.text);
+}
+
+/* EN, AR...: the layout's code, shortened; "us" and "gb" read as EN */
+static int draw_layout(struct bar_output *o, cairo_t *cr, int right) {
+	if (bar.kb_count < 2)
+		return right; /* one layout: nothing to show */
+	const char *code = bar.kb_codes[bar.kb_active < bar.kb_count ? bar.kb_active : 0];
+	char label[4];
+	if (!strcmp(code, "us") || !strcmp(code, "gb"))
+		snprintf(label, sizeof(label), "EN");
+	else
+		snprintf(label, sizeof(label), "%c%c", toupper((unsigned char)code[0]),
+			code[1] ? toupper((unsigned char)code[1]) : ' ');
+	return module(o, cr, right, MOD_LAYOUT, ICON_LAYOUT, label, bar.theme.text);
+}
+
+/* A bell, crossed out in do-not-disturb */
+static int draw_bell(struct bar_output *o, cairo_t *cr, int right) {
+	if (!bar.dnd_known)
+		return right;
+	return module(o, cr, right, MOD_BELL, bar.dnd ? ICON_BELL_OFF : ICON_BELL, NULL,
+		bar.dnd ? bar.theme.muted : bar.theme.text);
 }
 
 static int draw_network(struct bar_output *o, cairo_t *cr, int right) {
@@ -216,14 +256,28 @@ void draw_output(struct bar_output *o, cairo_t *cr) {
 
 	draw_workspaces(o, cr);
 	int right = o->width;
+	right = draw_power(o, cr, right);
 	right = draw_clock(o, cr, right);
 	right = draw_volume(o, cr, right);
 	right = draw_brightness(o, cr, right);
 	right = draw_network(o, cr, right);
+	right = draw_layout(o, cr, right);
+	right = draw_bell(o, cr, right);
 	draw_tray(o, cr, right - 4);
 }
 
 /* ---- pointer actions ---- */
+
+/* Open the module's panel under it */
+static void toggle_panel(enum module m) {
+	struct bar_output *o = bar.pointer_output;
+	if (!o)
+		return;
+	for (int i = 0; i < o->nhits; i++)
+		if (o->hits[i].module == m)
+			panel_toggle(module_panel(m), o, o->hits[i].x, o->hits[i].width,
+				bar.button_serial);
+}
 
 void hit_click(enum module m, int index, uint32_t button) {
 	enum { LEFT = 0x110, RIGHT = 0x111, MIDDLE = 0x112 };
@@ -250,9 +304,25 @@ void hit_click(enum module m, int index, uint32_t button) {
 	case MOD_BRIGHTNESS:
 		brightness_refresh();
 		break;
+	case MOD_LAYOUT:
+		bliss_command("keyboard_layout next");
+		break;
+	case MOD_BELL:
+		if (button == RIGHT)
+			dnd_toggle();
+		else
+			toggle_panel(m);
+		break;
 	case MOD_CLOCK:
-		bar.clock_show_date = !bar.clock_show_date;
-		bar_redraw();
+		if (button == RIGHT) {
+			bar.clock_show_date = !bar.clock_show_date;
+			bar_redraw();
+		} else {
+			toggle_panel(m);
+		}
+		break;
+	case MOD_POWER:
+		toggle_panel(m);
 		break;
 	case MOD_TRAY:
 		if (index < tray_count && bar.pointer_output) {
@@ -286,6 +356,12 @@ void hit_scroll(enum module m, int index, int steps) {
 		break;
 	case MOD_BRIGHTNESS:
 		brightness_set(bar.brightness - 5 * steps);
+		break;
+	case MOD_LAYOUT:
+		bliss_command(steps > 0 ? "keyboard_layout next" : "keyboard_layout prev");
+		break;
+	case MOD_BELL:
+	case MOD_POWER:
 		break;
 	case MOD_CLOCK:
 		bar.clock_show_date = !bar.clock_show_date;

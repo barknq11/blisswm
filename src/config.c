@@ -461,6 +461,9 @@ static void config_free(struct bliss_config *c) {
 		free(c->rules[i].title);
 	}
 	free(c->rules);
+	for (size_t i = 0; i < c->noutput_rules; i++)
+		free(c->output_rules[i].name);
+	free(c->output_rules);
 	for (size_t i = 0; i < c->nexecs; i++)
 		free(c->execs[i]);
 	free(c->execs);
@@ -775,6 +778,89 @@ static bool parse_rule(struct bliss_config *c, struct node *n, char **err) {
 	return true;
 }
 
+/* 1920x1080, 1920x1080@100, 1920x1080@99.95 */
+static bool parse_mode(const char *s, struct bliss_output_rule *r) {
+	char *end;
+	errno = 0;
+	long w = strtol(s, &end, 10);
+	if (errno || end == s || *end != 'x' || w < 1 || w > 16384)
+		return false;
+	s = end + 1;
+	long h = strtol(s, &end, 10);
+	if (errno || end == s || h < 1 || h > 16384)
+		return false;
+	double hz = 0;
+	if (*end == '@') {
+		s = end + 1;
+		hz = strtod(s, &end);
+		if (errno || end == s || hz <= 0 || hz > 1000)
+			return false;
+		if (!strcmp(end, "Hz"))
+			end += 2;
+	}
+	if (*end)
+		return false;
+	r->width = w;
+	r->height = h;
+	r->refresh = (int)(hz * 1000 + 0.5);
+	return true;
+}
+
+static bool parse_output(struct bliss_config *c, struct node *b, char **err) {
+	if (b->nargs != 2)
+		return parse_error(err, b->line, "output wants a name (like DP-1, or *) and a { } block");
+	struct bliss_output_rule r = {.transform = -1, .adaptive_sync = -1};
+	static const char *const transforms[] = {"normal", "90", "180", "270",
+		"flipped", "flipped-90", "flipped-180", "flipped-270"};
+	bool ok = want_block(b, err);
+	for (size_t i = 0; ok && i < b->nchildren; i++) {
+		struct node *n = &b->children[i];
+		const char *k = n->args[0];
+		if (!strcmp(k, "mode")) {
+			ok = want_args(n, 1, err);
+			if (ok && !strcmp(n->args[1], "preferred"))
+				r.preferred = true;
+			else if (ok && strcmp(n->args[1], "highest") && !parse_mode(n->args[1], &r))
+				ok = parse_error(err, n->line,
+					"mode is WIDTHxHEIGHT, WIDTHxHEIGHT@HZ, preferred or highest");
+		} else if (!strcmp(k, "position")) {
+			char *e1, *e2;
+			ok = want_args(n, 2, err);
+			if (ok) {
+				r.x = strtol(n->args[1], &e1, 10);
+				r.y = strtol(n->args[2], &e2, 10);
+				if (*e1 || *e2 || e1 == n->args[1] || e2 == n->args[2])
+					ok = parse_error(err, n->line, "position wants X Y, like 1920 0");
+				r.has_position = true;
+			}
+		} else if (!strcmp(k, "scale")) {
+			ok = parse_float(n, 0.25, 4, &r.scale, err);
+		} else if (!strcmp(k, "transform")) {
+			ok = want_args(n, 1, err);
+			for (int t = 0; ok && t < (int)LENGTH(transforms); t++)
+				if (!strcmp(n->args[1], transforms[t]))
+					r.transform = t;
+			if (ok && r.transform < 0)
+				ok = parse_error(err, n->line, "transform is normal, 90, 180, 270, "
+					"flipped, flipped-90, flipped-180 or flipped-270");
+		} else if (!strcmp(k, "adaptive_sync") || !strcmp(k, "vrr")) {
+			bool v;
+			ok = parse_bool(n, &v, err);
+			r.adaptive_sync = v;
+		} else {
+			ok = unknown(n, "output setting", err);
+		}
+	}
+	if (!ok)
+		return false;
+	r.name = xstrdup(b->args[1]);
+	c->output_rules = realloc(c->output_rules, (c->noutput_rules + 1) * sizeof(*c->output_rules));
+	if (!c->output_rules)
+		abort();
+	c->output_rules[c->noutput_rules++] = r;
+	return true;
+}
+
 static bool parse_config(struct bliss_config *c, const char *src, struct parsed_colors *pc,
 		char **err) {
 	struct node root;
@@ -794,6 +880,8 @@ static bool parse_config(struct bliss_config *c, const char *src, struct parsed_
 			ok = parse_bind(c, src, n, err);
 		else if (!strcmp(k, "rule"))
 			ok = parse_rule(c, n, err);
+		else if (!strcmp(k, "output"))
+			ok = parse_output(c, n, err);
 		else if (!strcmp(k, "exec")) {
 			if (n->nargs < 2) {
 				ok = parse_error(err, n->line, "exec wants a command");
@@ -935,6 +1023,7 @@ static void config_apply(struct bliss_config *next, char *next_theme_path) {
 	apply_colors();
 	effects_apply();
 	input_apply_config();
+	outputs_apply_config();
 	arrange_all();
 }
 

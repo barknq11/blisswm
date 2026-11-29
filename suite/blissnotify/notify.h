@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 #include <wayland-client.h>
 
 #include "../common/shm.h"
@@ -34,6 +35,8 @@ struct notification {
 	uint32_t id;
 	char *app, *summary, *body; /* body is valid Pango markup */
 	char *desktop_entry;
+	char *icon_name;  /* a themed icon for it, for the bar's history */
+	time_t received;
 	cairo_surface_t *icon;
 	struct action actions[MAX_ACTIONS];
 	int nactions;
@@ -106,7 +109,8 @@ struct notification *notification_find(uint32_t id);
 void notification_show(struct notification *n);
 void notification_close(struct notification *n, enum close_reason reason);
 void notification_free(struct notification *n);
-void notification_restore(void);
+void notification_restore(uint32_t id); /* 0: the newest */
+bool notification_forget(uint32_t id);   /* 0: all of them */
 void notifications_dismiss_all(void);
 void notifications_expire(void);
 bool notify_quiet(void);
@@ -125,6 +129,7 @@ int dbus_timeout(void);
 void dbus_dispatch(void);
 void dbus_closed(uint32_t id, enum close_reason reason);
 void dbus_dnd_changed(void);
+void dbus_history_changed(void);
 void dbus_action_invoked(uint32_t id, const char *key, const char *token);
 int dbus_client(int argc, char *argv[]); /* blissnotify dnd|restore|dismiss */
 

@@ -57,6 +57,13 @@ bool toplevel_wants_fullscreen(struct bliss_toplevel *t) {
 	return t->x11 ? t->xwayland->fullscreen : t->xdg->requested.fullscreen;
 }
 
+/* A dialog or other window that belongs to another */
+bool toplevel_is_transient(struct bliss_toplevel *t) {
+	if (!t->x11)
+		return t->xdg->parent != NULL;
+	return t->xwayland->parent || t->xwayland->modal;
+}
+
 bool toplevel_wants_floating(struct bliss_toplevel *t) {
 	if (!t->x11) {
 		struct wlr_xdg_toplevel_state *s = &t->xdg->current;

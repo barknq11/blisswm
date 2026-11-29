@@ -165,6 +165,10 @@ static cairo_surface_t *load_icon(const char *name) {
 	return icon_load_name(name, NULL, ICON_SIZE * 2);
 }
 
+static bool is_icon_name(const char *s) {
+	return s && *s && s[0] != '/' && strncmp(s, "file://", 7);
+}
+
 static int method_notify(sd_bus_message *m, void *data, sd_bus_error *ret) {
 	const char *app, *icon, *summary, *body;
 	uint32_t replaces;
@@ -180,6 +184,8 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *ret) {
 		free(n->body);
 		free(n->desktop_entry);
 		n->desktop_entry = NULL;
+		free(n->icon_name);
+		n->icon_name = NULL;
 		for (int i = 0; i < n->nactions; i++) {
 			free(n->actions[i].key);
 			free(n->actions[i].label);
@@ -199,6 +205,7 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *ret) {
 		n->id = notify.next_id;
 		n->urgency = 1;
 	}
+	n->received = time(NULL);
 	n->app = strdup(app);
 	n->summary = strdup(summary);
 	n->body = body_markup(body);
@@ -231,6 +238,13 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *ret) {
 		n->icon = load_icon(icon);
 	if (!n->icon && n->desktop_entry)
 		n->icon = load_icon(n->desktop_entry);
+	/* For the bar's history, which draws its own: a name, not a file */
+	if (is_icon_name(icon))
+		n->icon_name = strdup(icon);
+	else if (is_icon_name(image_path))
+		n->icon_name = strdup(image_path);
+	else if (n->desktop_entry)
+		n->icon_name = strdup(n->desktop_entry);
 	free(image_path);
 
 	/* -1 is ours to pick; critical ones wait for you */
@@ -296,7 +310,41 @@ static int method_dnd(sd_bus_message *m, void *data, sd_bus_error *ret) {
 }
 
 static int method_restore(sd_bus_message *m, void *data, sd_bus_error *ret) {
-	notification_restore();
+	notification_restore(0);
+	return sd_bus_reply_method_return(m, "");
+}
+
+/* Newest first: id, app, icon name, summary, body (Pango markup), when */
+static int method_history(sd_bus_message *m, void *data, sd_bus_error *ret) {
+	sd_bus_message *reply;
+	int r = sd_bus_message_new_method_return(m, &reply);
+	if (r < 0)
+		return r;
+	sd_bus_message_open_container(reply, 'a', "(usssst)");
+	struct notification *n;
+	wl_list_for_each(n, &notify.history, link)
+		sd_bus_message_append(reply, "(usssst)", n->id, n->app ? n->app : "",
+			n->icon_name ? n->icon_name : "", n->summary ? n->summary : "",
+			n->body ? n->body : "", (uint64_t)n->received);
+	sd_bus_message_close_container(reply);
+	r = sd_bus_send(NULL, reply, NULL);
+	sd_bus_message_unref(reply);
+	return r;
+}
+
+static int method_restore_id(sd_bus_message *m, void *data, sd_bus_error *ret) {
+	uint32_t id;
+	if (sd_bus_message_read(m, "u", &id) < 0)
+		return -EINVAL;
+	notification_restore(id);
+	return sd_bus_reply_method_return(m, "");
+}
+
+static int method_forget(sd_bus_message *m, void *data, sd_bus_error *ret) {
+	uint32_t id;
+	if (sd_bus_message_read(m, "u", &id) < 0)
+		return -EINVAL;
+	notification_forget(id);
 	return sd_bus_reply_method_return(m, "");
 }
 
@@ -315,12 +363,21 @@ static const sd_bus_vtable own_vtable[] = {
 	SD_BUS_METHOD("SetDnd", "s", "b", method_dnd, SD_BUS_VTABLE_UNPRIVILEGED),
 	SD_BUS_METHOD("Restore", "", "", method_restore, SD_BUS_VTABLE_UNPRIVILEGED),
 	SD_BUS_METHOD("DismissAll", "", "", method_dismiss, SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_METHOD("History", "", "a(usssst)", method_history, SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_METHOD("RestoreId", "u", "", method_restore_id, SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_METHOD("Forget", "u", "", method_forget, SD_BUS_VTABLE_UNPRIVILEGED),
+	SD_BUS_SIGNAL("HistoryChanged", "", 0),
 	SD_BUS_PROPERTY("Dnd", "b", prop_dnd, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
 	SD_BUS_VTABLE_END,
 };
 
 void dbus_dnd_changed(void) {
 	sd_bus_emit_properties_changed(bus, PATH, OWN_IFACE, "Dnd", NULL);
+}
+
+void dbus_history_changed(void) {
+	if (bus)
+		sd_bus_emit_signal(bus, PATH, OWN_IFACE, "HistoryChanged", "");
 }
 
 /* ---- telling apps ---- */
@@ -374,7 +431,7 @@ void dbus_dispatch(void) {
 	sd_bus_flush(bus);
 }
 
-/* `blissnotify dnd [on|off|toggle]`, `restore`, `dismiss` */
+/* `blissnotify dnd [on|off|toggle]`, `restore`, `dismiss`, `clear` */
 int dbus_client(int argc, char *argv[]) {
 	sd_bus *b;
 	if (sd_bus_open_user(&b) < 0) {
@@ -394,8 +451,10 @@ int dbus_client(int argc, char *argv[]) {
 		r = sd_bus_call_method(b, NAME, PATH, OWN_IFACE, "Restore", &err, &reply, "");
 	} else if (!strcmp(argv[1], "dismiss")) {
 		r = sd_bus_call_method(b, NAME, PATH, OWN_IFACE, "DismissAll", &err, &reply, "");
+	} else if (!strcmp(argv[1], "clear")) {
+		r = sd_bus_call_method(b, NAME, PATH, OWN_IFACE, "Forget", &err, &reply, "u", 0);
 	} else {
-		fprintf(stderr, "usage: blissnotify [dnd [on|off|toggle] | restore | dismiss]\n");
+		fprintf(stderr, "usage: blissnotify [dnd [on|off|toggle] | restore | dismiss | clear]\n");
 		sd_bus_unref(b);
 		return 1;
 	}

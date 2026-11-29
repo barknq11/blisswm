@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
@@ -27,10 +28,12 @@ static struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 static struct wlr_xdg_activation_v1 *activation;
 static struct wlr_foreign_toplevel_manager_v1 *foreign_mgr;
 static struct wlr_ext_foreign_toplevel_list_v1 *ext_foreign_list;
+static struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1 *window_capture;
 static struct wlr_session_lock_manager_v1 *lock_mgr;
 static struct wlr_tearing_control_manager_v1 *tearing_mgr;
 
 static struct wl_listener new_constraint, new_inhibitor, request_activate, new_lock;
+static struct wl_listener window_capture_request;
 static struct wl_listener lock_new_surface, lock_unlock, lock_destroy;
 
 /* Show a window wherever it is: switch its output to its workspace first */
@@ -240,6 +243,8 @@ void foreign_toplevel_map(struct bliss_toplevel *t) {
 		.title = toplevel_title(t), .app_id = toplevel_app_id(t),
 	};
 	t->ext_foreign = wlr_ext_foreign_toplevel_handle_v1_create(ext_foreign_list, &state);
+	if (t->ext_foreign)
+		t->ext_foreign->data = t;
 
 	t->foreign = wlr_foreign_toplevel_handle_v1_create(foreign_mgr);
 	if (!t->foreign)
@@ -424,6 +429,22 @@ bool output_wants_tearing(struct bliss_output *o) {
 	return false;
 }
 
+/* ---- window capture ---- */
+
+/* Sharing one window (the portal's "window" tab): record its surface tree,
+ * without our border, wherever it is and even when it's covered */
+static void handle_window_capture_request(struct wl_listener *listener, void *data) {
+	struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *req = data;
+	struct bliss_toplevel *t = req->toplevel_handle->data;
+	if (!t || !t->surface)
+		return;
+	struct wlr_ext_image_capture_source_v1 *source =
+		wlr_ext_image_capture_source_v1_create_with_scene_node(&t->surface->node,
+			wl_display_get_event_loop(server.display), server.allocator, server.renderer);
+	if (source)
+		wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(req, source);
+}
+
 /* ---- setup ---- */
 
 void protocols_init(void) {
@@ -445,6 +466,9 @@ void protocols_init(void) {
 
 	foreign_mgr = wlr_foreign_toplevel_manager_v1_create(d);
 	ext_foreign_list = wlr_ext_foreign_toplevel_list_v1_create(d, 1);
+	window_capture = wlr_ext_foreign_toplevel_image_capture_source_manager_v1_create(d, 1);
+	window_capture_request.notify = handle_window_capture_request;
+	wl_signal_add(&window_capture->events.new_request, &window_capture_request);
 
 	lock_mgr = wlr_session_lock_manager_v1_create(d);
 	new_lock.notify = handle_new_lock;
@@ -462,6 +486,7 @@ void protocols_finish(void) {
 	wl_list_remove(&new_inhibitor.link);
 	wl_list_remove(&request_activate.link);
 	wl_list_remove(&new_lock.link);
+	wl_list_remove(&window_capture_request.link);
 	wl_list_remove(&power_set_mode.link);
 	if (server.lock)
 		lock_detach();

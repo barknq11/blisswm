@@ -126,7 +126,8 @@ nothing per frame; fullscreen windows skip it entirely. Turn it off with
 ## The suite: blissbar
 
 `blissbar` is the blisswm bar: square workspace cells on the left, tray icons,
-network, monitor brightness, volume and clock on the right, in the colours of the current theme (switching
+the notification bell, the keyboard layout, network, monitor brightness, volume,
+the clock and a power button on the right, in the colours of the current theme (switching
 theme recolours it at once). It reserves its own space at the top of every
 output. The default config starts it with `exec blissbar`.
 
@@ -138,8 +139,24 @@ Everything on it answers the pointer:
 | Brightness | read it again from the monitor | | ±5% |
 | Volume | mute | pavucontrol | ±5% |
 | Network | show IP | nm-connection-editor | show IP |
-| Clock | show date | | show date |
+| Keyboard layout (with two or more) | next layout | | next / previous |
+| Bell | notification history | do-not-disturb | |
+| Clock | calendar | show date | show date |
+| Power | power menu | | |
 | Tray icon | the app's action (usually show its window); its menu if that's all it has | the app's menu | passed to the app |
+
+The calendar, the history and the power menu open as panels under their
+module, square and in the theme; clicking elsewhere or the module again
+closes them.
+
+- Calendar: weeks from Monday, today in the accent colour; the arrows or the
+  wheel change the month, clicking the title comes back to today
+- Notification history: what blissnotify closed, newest first. Click one to
+  show it again (with its buttons), its cross or a right-click to forget it;
+  the header turns do-not-disturb on and off and clears the list. The bell
+  is crossed out in do-not-disturb
+- Power: lock, suspend, log out, reboot, shut down; the last three want a
+  second click
 
 It redraws only when something changes: blisswm's IPC for workspaces,
 `pactl subscribe` for volume (PulseAudio or PipeWire), netlink for the
@@ -181,7 +198,8 @@ They slide in from the edge and fade out; the default config starts it.
 
 `blissnotify dnd [on|off|toggle]` (Mod+n) turns do-not-disturb on and off;
 `blissnotify restore` (Mod+Shift+n) brings the last one back; `blissnotify
-dismiss` clears the screen. Clicking an action hands the app an activation
+dismiss` clears the screen; `blissnotify clear` empties the history (the
+bar's bell shows it). Clicking an action hands the app an activation
 token, so it can bring its window forward.
 
 ## The suite: blisslaunch
@@ -196,6 +214,11 @@ Firefox), and the apps you launch most rise to the top.
 - Up/Down, Tab, Ctrl+n/p pick; Enter launches; Escape, or a click outside, closes
 - Ctrl+Backspace or Ctrl+w deletes a word, Ctrl+u the whole query
 - Running `blisslaunch` while it's open closes it, so one key toggles it
+- `blisslaunch --power` (Mod+Escape) is the power menu: lock, suspend, log
+  out, reboot, shut down, the last three asking for a second Enter
+- `blisslaunch --clipboard` (Mod+v) is the clipboard history from
+  [cliphist](https://github.com/sentriz/cliphist): Enter copies one back,
+  Shift+Delete forgets it. It needs `wl-paste --watch cliphist store` running
 
 Launch counts are kept in `~/.local/state/blisswm/launch-history`.
 
@@ -325,7 +348,33 @@ rule title "Steam*"  { workspace 5 }
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
 | `bind KEYS COMMAND` | Modifiers: `Mod`, `Super`, `Alt`, `Ctrl`, `Shift`. `1..9` makes a range, `$n` is the key |
 | `rule app_id\|title PATTERN { }` | `float`, `fullscreen`, `workspace`, `tearing`. Patterns are shell globs |
+| `output NAME { }` | `mode`, `position`, `scale`, `transform`, `adaptive_sync`. `*` is every output |
 | `exec COMMAND` | Run once at startup |
+
+### Monitors
+
+Each monitor comes up at its native resolution and the fastest refresh rate
+it has there. An `output` block changes that; `blissctl get outputs` lists
+the names and the modes each one has:
+
+```
+output DP-1 {
+    mode          1920x1080@100   # or 2560x1440, preferred, highest
+    position      0 0             # where it sits among the others
+    scale         1               # 1.25, 1.5, 2 for small pixels
+    transform     normal          # 90, 180, 270, flipped, flipped-90...
+    adaptive_sync on              # FreeSync / G-Sync Compatible, for games
+}
+output * { scale 1 }              # every output; named blocks win
+```
+
+They apply when the monitor appears and again whenever you save. A mode the
+monitor doesn't have is logged and skipped, adaptive sync is dropped if the
+monitor refuses it, and if nothing works it falls back to the monitor's
+preferred mode. Tools that speak wlr-output-management (`wlr-randr`,
+`wdisplays`, `nwg-displays`) work too, for trying things out; put what you
+like in the config to keep it. Turning a monitor off from them isn't
+supported (`blissctl dpms off` blanks them instead).
 
 ### Themes
 

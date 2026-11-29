@@ -123,6 +123,8 @@ struct bliss_toplevel {
 	float cfact; /* share of its tiling column's height, 1 by default */
 	struct bsp_node *leaf; /* its place in a dwindle tree, if any */
 	struct wlr_box float_geom;
+	bool float_set;                    /* placed by you since it opened */
+	int natural_width, natural_height; /* what it asked for, borders included */
 	uint32_t id; /* stable id for IPC */
 	struct bliss_output *output;
 	int workspace;
@@ -288,6 +290,19 @@ enum accel_profile {
 	ACCEL_ADAPTIVE,
 };
 
+/* An `output NAME { }` block; NAME may be * for every output. Unset
+ * fields leave the output as it comes up. */
+struct bliss_output_rule {
+	char *name;
+	int width, height, refresh; /* mode; refresh in mHz, 0 for the highest */
+	bool preferred;             /* the monitor's own preferred mode */
+	bool has_position;
+	int x, y;
+	double scale;               /* 0: unset */
+	int transform;              /* enum wl_output_transform, -1 unset */
+	int adaptive_sync;          /* -1 unset */
+};
+
 struct bliss_config {
 	int border;
 	int gaps_inner;
@@ -324,6 +339,8 @@ struct bliss_config {
 	size_t nbinds;
 	struct bliss_rule *rules;
 	size_t nrules;
+	struct bliss_output_rule *output_rules;
+	size_t noutput_rules;
 	char **execs;
 	size_t nexecs;
 };
@@ -362,6 +379,7 @@ void ipc_finish(void);
 const char *ipc_socket_path(void);
 void ipc_event_workspace(struct bliss_output *o);
 void ipc_event_output_power(struct bliss_output *o);
+void ipc_event_keyboard(void);
 void ipc_event_window(const char *event, struct bliss_toplevel *t);
 void ipc_event_reload(bool ok, const char *error);
 
@@ -371,6 +389,9 @@ void quit(void);
 
 /* output.c */
 void output_new(struct wl_listener *listener, void *data);
+void outputs_init(void);
+void outputs_finish(void);
+void outputs_apply_config(void);
 struct bliss_output *output_focused(void);
 struct bliss_output *output_at(double lx, double ly);
 
@@ -392,6 +413,7 @@ void toplevel_set_activated(struct bliss_toplevel *t, bool activated);
 void toplevel_send_fullscreen(struct bliss_toplevel *t, bool fullscreen);
 void toplevel_close(struct bliss_toplevel *t);
 bool toplevel_wants_floating(struct bliss_toplevel *t);
+bool toplevel_is_transient(struct bliss_toplevel *t);
 bool toplevel_wants_fullscreen(struct bliss_toplevel *t);
 
 /* xwayland.c */
@@ -423,6 +445,10 @@ void layers_destroy_output(struct bliss_output *o);
 void input_new(struct wl_listener *listener, void *data);
 void input_apply_config(void);
 void input_finish(void);
+int keyboard_layout_count(void);
+int keyboard_layout_active(void);
+const char *keyboard_layout_name(int i);
+void keyboard_layout_set(int i);
 void cursor_init(void);
 void seat_init(void);
 struct bliss_toplevel *toplevel_at(double lx, double ly,
@@ -456,6 +482,11 @@ void effects_toplevel_create(struct bliss_toplevel *t);
 void effects_toplevel_update(struct bliss_toplevel *t);
 void effects_layer_create(struct bliss_layer *l);
 void effects_layer_update(struct bliss_layer *l);
+
+/* floatmem.c: where floating windows go, remembered per app */
+void float_place(struct bliss_toplevel *t);
+void float_place_new(struct bliss_toplevel *t);
+void float_remember(struct bliss_toplevel *t);
 
 /* output.c: monitor power */
 void output_set_power(struct bliss_output *o, bool on);
@@ -504,5 +535,6 @@ bool command_exists(const char *name);
 void list_swap(struct wl_list *a, struct wl_list *b);
 void json_window(struct strbuf *sb, struct bliss_toplevel *t);
 void json_workspace(struct strbuf *sb, struct bliss_output *o, int ws);
+void json_keyboard(struct strbuf *sb);
 
 #endif

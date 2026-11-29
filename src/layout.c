@@ -258,9 +258,11 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 	/* Floating windows open centred at the size they asked for */
 	struct wlr_box g = toplevel_geometry(t);
 	int bw = config.border;
+	t->natural_width = g.width + 2 * bw;
+	t->natural_height = g.height + 2 * bw;
 	t->float_geom = (struct wlr_box){
-		.width = g.width + 2 * bw,
-		.height = g.height + 2 * bw,
+		.width = t->natural_width,
+		.height = t->natural_height,
 	};
 	if (o) {
 		t->float_geom.x = o->usable.x + (o->usable.width - t->float_geom.width) / 2;
@@ -273,6 +275,9 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 	apply_rules(t);
 	bool floating = t->floating, fullscreen = t->fullscreen;
 	t->floating = t->fullscreen = false;
+	/* Opening floating: where you last left this app, if anywhere */
+	if (floating)
+		float_place_new(t);
 	if (floating)
 		toplevel_set_floating(t, true);
 	if (fullscreen)

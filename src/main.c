@@ -13,6 +13,8 @@
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_export_dmabuf_v1.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_gamma_control_v1.h>
@@ -191,6 +193,11 @@ static void setup(void) {
 	wlr_ext_data_control_manager_v1_create(server.display, 1);
 	wlr_export_dmabuf_manager_v1_create(server.display);
 	wlr_screencopy_manager_v1_create(server.display);
+	/* What xdg-desktop-portal-wlr 0.8 records screens with; on old
+	 * screencopy alone it falls back to a path that freezes after the first
+	 * frame on some drivers */
+	wlr_ext_image_copy_capture_manager_v1_create(server.display, 1);
+	wlr_ext_output_image_capture_source_manager_v1_create(server.display, 1);
 	wlr_viewporter_create(server.display);
 	wlr_single_pixel_buffer_manager_v1_create(server.display);
 	wlr_fractional_scale_manager_v1_create(server.display, 1);
@@ -202,6 +209,7 @@ static void setup(void) {
 	server.output_layout = wlr_output_layout_create(server.display);
 	server.scene_layout = wlr_scene_attach_output_layout(server.scene, server.output_layout);
 	wlr_xdg_output_manager_v1_create(server.display, server.output_layout);
+	outputs_init();
 	wl_list_init(&server.outputs);
 	server.new_output.notify = output_new;
 	wl_signal_add(&server.backend->events.new_output, &server.new_output);
@@ -240,6 +248,7 @@ static void cleanup(void) {
 	anim_finish();
 	ipc_finish();
 	protocols_finish();
+	outputs_finish();
 	wl_event_source_remove(sigint_source);
 	wl_event_source_remove(sigterm_source);
 
@@ -328,9 +337,10 @@ int main(int argc, char *argv[]) {
 	xwayland_init();
 	ipc_init(socket);
 	/* Portals (screen sharing, screenshots) and other D-Bus services need
-	 * to know where we are. Not when nested: that would point the host
-	 * session's screen sharing at us. */
-	if (!server.nested) {
+	 * to know where we are. Only for a real login (one with a session on a
+	 * VT): a nested or headless blisswm would point the real session's
+	 * screen sharing at itself, and break it once it exits. */
+	if (server.session) {
 		setenv("XDG_SESSION_TYPE", "wayland", true);
 		spawn("dbus-update-activation-environment --systemd "
 			"WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE BLISSWM_SOCKET");

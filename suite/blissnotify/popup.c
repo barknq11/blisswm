@@ -54,6 +54,7 @@ void notification_free(struct notification *n) {
 	free(n->summary);
 	free(n->body);
 	free(n->desktop_entry);
+	free(n->icon_name);
 	for (int i = 0; i < n->nactions; i++) {
 		free(n->actions[i].key);
 		free(n->actions[i].label);
@@ -75,6 +76,7 @@ static void history_add(struct notification *n) {
 		notification_free(oldest);
 		notify.history_len--;
 	}
+	dbus_history_changed();
 }
 
 bool notify_quiet(void) {
@@ -136,12 +138,21 @@ static void finish_close(struct notification *n) {
 	history_add(n);
 }
 
-void notification_restore(void) {
-	if (wl_list_empty(&notify.history))
+static struct notification *history_find(uint32_t id) {
+	struct notification *n;
+	wl_list_for_each(n, &notify.history, link)
+		if (!id || n->id == id)
+			return n;
+	return NULL;
+}
+
+void notification_restore(uint32_t id) {
+	struct notification *n = history_find(id);
+	if (!n)
 		return;
-	struct notification *n = wl_container_of(notify.history.next, n, link);
 	wl_list_remove(&n->link);
 	notify.history_len--;
+	dbus_history_changed();
 	n->closing = false;
 	/* Shown even in do-not-disturb: you asked for it */
 	n->appeared = now_ms();
@@ -150,6 +161,22 @@ void notification_restore(void) {
 	wl_list_insert(&notify.shown, &n->link);
 	timers_update();
 	notify_redraw();
+}
+
+bool notification_forget(uint32_t id) {
+	struct notification *n, *tmp;
+	bool any = false;
+	wl_list_for_each_safe(n, tmp, &notify.history, link) {
+		if (id && n->id != id)
+			continue;
+		wl_list_remove(&n->link);
+		notification_free(n);
+		notify.history_len--;
+		any = true;
+	}
+	if (any)
+		dbus_history_changed();
+	return any;
 }
 
 void notifications_dismiss_all(void) {

@@ -22,7 +22,10 @@ enum module {
 	MOD_VOLUME,
 	MOD_BRIGHTNESS,
 	MOD_CLOCK,
-	MOD_TRAY, /* index = tray item */
+	MOD_TRAY,   /* index = tray item */
+	MOD_LAYOUT, /* keyboard layout */
+	MOD_BELL,   /* notifications: history, do-not-disturb */
+	MOD_POWER,
 };
 
 #define MAX_TRAY_ITEMS 24
@@ -118,6 +121,13 @@ struct bar {
 
 	bool clock_show_date;
 
+	/* Keyboard layouts, from blisswm */
+	char kb_codes[4][8];
+	int kb_count, kb_active;
+
+	/* blissnotify's do-not-disturb */
+	bool dnd_known, dnd;
+
 	/* Pointer */
 	struct bar_output *pointer_output;
 	double pointer_x;
@@ -126,6 +136,7 @@ struct bar {
 	double scroll_acc;
 	uint32_t button_serial; /* the last press, for popup grabs */
 	bool pointer_in_menu;
+	bool pointer_in_panel;
 };
 
 extern struct bar bar;
@@ -144,6 +155,44 @@ void menu_pointer_enter(struct wl_surface *surface, double x, double y);
 void menu_pointer_motion(double x, double y);
 void menu_pointer_leave(void);
 void menu_pointer_button(uint32_t button, uint32_t state);
+
+/* panel.c: popups under the bar's modules */
+enum panel_id { PANEL_NONE, PANEL_CALENDAR, PANEL_HISTORY, PANEL_POWER };
+struct panel_kind {
+	void (*open)(void);  /* optional */
+	void (*close)(void); /* optional */
+	void (*size)(int *width, int *height); /* asked once, when it opens */
+	void (*draw)(cairo_t *cr, int width, int height);
+	bool (*motion)(double x, double y); /* -1, -1 on leave; true to redraw */
+	void (*press)(double x, double y, uint32_t button);
+	void (*scroll)(int steps); /* optional */
+};
+extern const struct panel_kind calendar_panel, history_panel, power_panel;
+void panel_toggle(enum panel_id id, struct bar_output *o, int anchor_x, int anchor_width,
+	uint32_t serial);
+void panel_close(void);
+enum panel_id panel_open_id(void);
+void panel_redraw(void);
+void panel_output_gone(struct bar_output *o);
+bool panel_owns(struct wl_surface *surface);
+void panel_pointer_motion(double x, double y);
+void panel_pointer_leave(void);
+void panel_pointer_button(uint32_t button, uint32_t state);
+void panel_pointer_scroll(int steps);
+
+/* Drawing helpers for panels */
+enum panel_font { PF_TEXT, PF_BOLD, PF_SMALL, PF_TITLE, PF_ICON, PF_ICON_BIG, PF_COUNT };
+void panel_text_size(cairo_t *cr, enum panel_font f, const char *s, int max_width,
+	int lines, bool markup, int *width, int *height);
+int panel_text(cairo_t *cr, enum panel_font f, const char *s, double x, double y,
+	struct color c, int max_width, int lines, bool markup);
+void panel_text_centred(cairo_t *cr, enum panel_font f, const char *s,
+	double x, double y, double width, double height, struct color c);
+void panel_fill(cairo_t *cr, double x, double y, double width, double height, struct color c);
+bool panel_inside(double px, double py, double x, double y, double width, double height);
+
+/* history.c: blissnotify tells us when its history changes */
+void history_changed(void);
 
 /* draw.c */
 void draw_output(struct bar_output *o, cairo_t *cr);
@@ -170,6 +219,10 @@ int osd_init(void); /* its hide timer's fd */
 void osd_show(enum osd_kind kind, int value, bool muted);
 void osd_timer(void);
 void osd_finish(void);
+
+/* dnd.c: blissnotify's do-not-disturb over D-Bus */
+void dnd_init(void);
+void dnd_toggle(void);
 
 /* tray.c */
 extern struct tray_item tray_items[MAX_TRAY_ITEMS];

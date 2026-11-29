@@ -180,6 +180,7 @@ static bool cmd_center(struct cmd_ctx *ctx) {
 	t->float_geom.x = u->x + (u->width - t->float_geom.width) / 2;
 	t->float_geom.y = u->y + (u->height - t->float_geom.height) / 2;
 	toplevel_resize(t, t->float_geom);
+	float_remember(t);
 	return true;
 }
 
@@ -270,6 +271,7 @@ static bool cmd_resize(struct cmd_ctx *ctx) {
 		t->float_geom.width += dx;
 		t->float_geom.height += dy;
 		toplevel_resize(t, t->float_geom);
+		float_remember(t);
 		return true;
 	}
 	if (config.layout == LAYOUT_DWINDLE) {
@@ -362,8 +364,8 @@ static bool cmd_float(struct cmd_ctx *ctx) {
 		return false;
 	if (!t || t->fullscreen || t->floating == on)
 		return true;
-	if (on && wlr_box_empty(&t->float_geom))
-		t->float_geom = t->geom;
+	if (on)
+		float_place(t);
 	toplevel_set_floating(t, on);
 	return true;
 }
@@ -467,6 +469,23 @@ static bool cmd_dpms(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* keyboard_layout next | prev | N (from 0, in the config's order) */
+static bool cmd_keyboard_layout(struct cmd_ctx *ctx) {
+	const char *a = ctx->argc == 2 ? ctx->argv[1] : "";
+	int cur = keyboard_layout_active();
+	char *end;
+	long n = strtol(a, &end, 10);
+	if (!strcmp(a, "next"))
+		keyboard_layout_set(cur + 1);
+	else if (!strcmp(a, "prev"))
+		keyboard_layout_set(cur - 1);
+	else if (*a && !*end && n >= 0 && n < keyboard_layout_count())
+		keyboard_layout_set(n);
+	else
+		return fail(ctx, "keyboard_layout wants next, prev or a number", NULL);
+	return true;
+}
+
 static bool cmd_overview(struct cmd_ctx *ctx) {
 	overview_toggle();
 	return true;
@@ -528,6 +547,26 @@ void json_window(struct strbuf *sb, struct bliss_toplevel *t) {
 		t->floating ? "true" : "false", t->fullscreen ? "true" : "false",
 		focused_toplevel() == t ? "true" : "false",
 		t->geom.x, t->geom.y, t->geom.width, t->geom.height);
+}
+
+/* {"active":0,"layouts":[{"code":"us","name":"English (US)"},...]}; the
+ * codes come from the config's layout line, in order */
+void json_keyboard(struct strbuf *sb) {
+	sb_printf(sb, "{\"active\":%d,\"layouts\":[", keyboard_layout_active());
+	char *codes = xstrdup(config.keyboard.layout ? config.keyboard.layout : "us");
+	char *save = NULL, *code = strtok_r(codes, ",", &save);
+	for (int i = 0; i < keyboard_layout_count(); i++) {
+		if (i)
+			sb_puts(sb, ",");
+		sb_puts(sb, "{\"code\":");
+		sb_json_str(sb, code ? code : "");
+		sb_puts(sb, ",\"name\":");
+		sb_json_str(sb, keyboard_layout_name(i));
+		sb_puts(sb, "}");
+		code = code ? strtok_r(NULL, ",", &save) : NULL;
+	}
+	free(codes);
+	sb_puts(sb, "]}");
 }
 
 void json_workspace(struct strbuf *sb, struct bliss_output *o, int ws) {
@@ -599,6 +638,22 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 				o->wlr_output->refresh / 1000.0, o->wlr_output->scale,
 				o->workspace + 1, o->mfact, o->nmaster,
 				output_focused() == o ? "true" : "false", o->powered ? "true" : "false");
+			/* What `output` blocks can ask for */
+			struct wlr_output *w = o->wlr_output;
+			sb->len--; /* reopen the object */
+			sb_puts(sb, ",\"description\":");
+			sb_json_str(sb, w->description ? w->description : "");
+			sb_printf(sb, ",\"mode\":\"%dx%d@%.2f\",\"transform\":%d,\"adaptive_sync\":%s,"
+				"\"modes\":[", w->width, w->height, w->refresh / 1000.0, (int)w->transform,
+				w->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? "true" : "false");
+			struct wlr_output_mode *m;
+			bool first_mode = true;
+			wl_list_for_each(m, &w->modes, link) {
+				sb_printf(sb, "%s\"%dx%d@%.2f\"", first_mode ? "" : ",",
+					m->width, m->height, m->refresh / 1000.0);
+				first_mode = false;
+			}
+			sb_puts(sb, "]}");
 			first = false;
 		}
 		sb_puts(sb, "]");
@@ -623,6 +678,8 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		json_color(sb, "urgent", th->urgent);
 		sb_printf(sb, ",\"border_width\":%d,\"gaps_inner\":%d,\"gaps_outer\":%d}",
 			config.border, config.gaps_inner, config.gaps_outer);
+	} else if (!strcmp(what, "keyboard")) {
+		json_keyboard(sb);
 	} else if (!strcmp(what, "version")) {
 		sb_puts(sb, "{\"version\":");
 		sb_json_str(sb, BLISSWM_VERSION);
@@ -630,7 +687,7 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		sb_json_str(sb, config_path());
 		sb_puts(sb, "}");
 	} else {
-		return fail(ctx, "get wants windows, focused, workspaces, outputs, theme or version",
+		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme or version",
 			NULL);
 	}
 	return true;
@@ -651,6 +708,7 @@ static const struct {
 	{"resize", cmd_resize},
 	{"layout", cmd_layout},
 	{"overview", cmd_overview},
+	{"keyboard_layout", cmd_keyboard_layout},
 	{"dpms", cmd_dpms},
 #ifdef BLISSWM_TEST
 	{"test_pointer", cmd_test_pointer},

@@ -17,7 +17,8 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 /* blisslaunch: the blisswm suite's launcher. `blisslaunch` opens it on
- * apps; `blisslaunch --run` starts in command mode. Running it while it's
+ * apps; `--run` starts in command mode, `--power` and `--clipboard` show
+ * the power menu and the clipboard history instead. Running it while it's
  * open closes it, so one key toggles it. */
 
 struct launch L = {.scale = 1, .repeat_fd = -1};
@@ -189,6 +190,11 @@ static void handle_key(uint32_t key) {
 	case XKB_KEY_Page_Down:
 		select_row(L.selected + VISIBLE_ROWS < L.nresults ? L.selected + VISIBLE_ROWS :
 			L.nresults - 1);
+		return;
+	case XKB_KEY_Delete:
+	case XKB_KEY_KP_Delete:
+		if (shift)
+			modes_delete(L.selected);
 		return;
 	case XKB_KEY_BackSpace:
 		if (ctrl)
@@ -465,9 +471,16 @@ int main(int argc, char *argv[]) {
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--run") || !strcmp(argv[i], "-r")) {
 			run_mode = true;
+		} else if (!strcmp(argv[i], "--power") || !strcmp(argv[i], "-p")) {
+			L.mode = MODE_POWER;
+		} else if (!strcmp(argv[i], "--clipboard") || !strcmp(argv[i], "-c")) {
+			L.mode = MODE_CLIPBOARD;
 		} else {
-			printf("usage: blisslaunch [--run]\n"
-				"Opens the launcher; running it again closes it.\n");
+			printf("usage: blisslaunch [--run | --power | --clipboard]\n"
+				"Opens the launcher; running it again closes it.\n"
+				"  --run        start in command mode (> command)\n"
+				"  --power      lock, suspend, log out, reboot, shut down\n"
+				"  --clipboard  cliphist's history; Enter copies, Shift+Delete forgets\n");
 			return !strcmp(argv[i], "-h") || !strcmp(argv[i], "--help") ? 0 : 1;
 		}
 	}
@@ -496,7 +509,10 @@ int main(int argc, char *argv[]) {
 	}
 
 	theme_load(&L.theme);
-	apps_load();
+	if (L.mode == MODE_APPS)
+		apps_load();
+	else
+		modes_load();
 	if (run_mode)
 		strcpy(L.query, "> ");
 	results_update();
@@ -557,6 +573,7 @@ int main(int argc, char *argv[]) {
 	for (int i = 0; i < 2; i++)
 		buffer_destroy(&L.buffers[i]);
 	apps_free();
+	modes_free();
 	wl_display_disconnect(L.display);
 	return 0;
 }

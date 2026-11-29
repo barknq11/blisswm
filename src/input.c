@@ -24,10 +24,17 @@ static uint32_t now_msec(void) {
 
 /* ---- keyboard ---- */
 
+static xkb_layout_index_t last_layout;
+
 static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 	struct bliss_keyboard *kb = wl_container_of(listener, kb, modifiers);
 	wlr_seat_set_keyboard(server.seat, kb->wlr_keyboard);
 	wlr_seat_keyboard_notify_modifiers(server.seat, &kb->wlr_keyboard->modifiers);
+	/* Alt+Shift (or whatever the options say) switched layouts: tell the bar */
+	if (kb->wlr_keyboard->modifiers.group != last_layout) {
+		last_layout = kb->wlr_keyboard->modifiers.group;
+		ipc_event_keyboard();
+	}
 }
 
 static bool handle_vt_switch(xkb_keysym_t sym) {
@@ -371,6 +378,10 @@ void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t
 static void end_interactive(void) {
 	struct bliss_toplevel *t = server.grabbed;
 	bool drop = server.cursor_mode == CURSOR_TILE_MOVE && t && !t->floating;
+	/* A floating window you moved or resized: its app keeps that */
+	if (t && t->floating &&
+			(server.cursor_mode == CURSOR_MOVE || server.cursor_mode == CURSOR_RESIZE))
+		float_remember(t);
 	server.cursor_mode = CURSOR_PASSTHROUGH;
 	server.grabbed = NULL;
 	if (drop) {
@@ -783,6 +794,39 @@ void input_test_keycode(uint32_t keycode, bool pressed) {
 	wlr_keyboard_notify_key(&server.kb_group->keyboard, &event);
 }
 #endif
+
+/* ---- keyboard layouts, for the bar and keyboard_layout ---- */
+
+int keyboard_layout_count(void) {
+	struct xkb_keymap *km = server.kb_group->keyboard.keymap;
+	return km ? (int)xkb_keymap_num_layouts(km) : 0;
+}
+
+int keyboard_layout_active(void) {
+	return server.kb_group->keyboard.modifiers.group;
+}
+
+const char *keyboard_layout_name(int i) {
+	struct xkb_keymap *km = server.kb_group->keyboard.keymap;
+	return km ? xkb_keymap_layout_get_name(km, i) : NULL;
+}
+
+/* Every keyboard in the group switches, or a key on one would switch the
+ * group back to that keyboard's layout */
+void keyboard_layout_set(int i) {
+	int n = keyboard_layout_count();
+	if (n <= 0)
+		return;
+	i = ((i % n) + n) % n;
+	struct bliss_keyboard *kb;
+	wl_list_for_each(kb, &server.keyboards, link) {
+		struct wlr_keyboard_modifiers *m = &kb->wlr_keyboard->modifiers;
+		wlr_keyboard_notify_modifiers(kb->wlr_keyboard, m->depressed, m->latched, m->locked, i);
+	}
+	struct wlr_keyboard_modifiers *m = &server.kb_group->keyboard.modifiers;
+	wlr_keyboard_notify_modifiers(&server.kb_group->keyboard, m->depressed, m->latched,
+		m->locked, i);
+}
 
 /* At exit, after the backend has taken the keyboards out of the group */
 void input_finish(void) {

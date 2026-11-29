@@ -317,9 +317,15 @@ void results_update(void) {
 	L.nresults = 0;
 	L.selected = L.scroll = 0;
 	L.math[0] = '\0';
+	L.armed = -1;
 	const char *q = L.query;
 	while (*q == ' ')
 		q++;
+	if (L.mode != MODE_APPS) {
+		modes_results(q);
+		launch_redraw();
+		return;
+	}
 
 	/* "> command" runs it */
 	if (q[0] == '>') {
@@ -416,7 +422,10 @@ void result_activate(int index) {
 	if (index < 0 || index >= L.nresults)
 		return;
 	struct result *r = &L.results[index];
-	if (r->kind == RESULT_RUN) {
+	if (r->kind == RESULT_POWER || r->kind == RESULT_CLIP) {
+		if (!modes_activate(r))
+			return;
+	} else if (r->kind == RESULT_RUN) {
 		const char *cmd = L.query;
 		while (*cmd == ' ' || *cmd == '>')
 			cmd++;

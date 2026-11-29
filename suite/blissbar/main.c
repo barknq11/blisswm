@@ -74,18 +74,37 @@ static void load_workspaces(void) {
  * ask for the new state once */
 static bool need_theme, need_workspaces;
 
+/* The layouts' short names for the bar: from the config's codes */
+static void load_keyboard(struct json *kb) {
+	struct json *list = json_get(kb, "layouts");
+	bar.kb_count = 0;
+	for (size_t i = 0; i < json_len(list) && i < 4; i++) {
+		const char *code = json_str(json_get(json_at(list, i), "code"), "?");
+		snprintf(bar.kb_codes[bar.kb_count++], sizeof(bar.kb_codes[0]), "%.7s", code);
+	}
+	bar.kb_active = (int)json_num(json_get(kb, "active"), 0);
+	bar_redraw();
+}
+
 static void handle_event(struct json *event, void *data) {
 	const char *name = json_str(json_get(event, "event"), "");
+	if (!strcmp(name, "keyboard")) {
+		load_keyboard(json_get(event, "keyboard"));
+		return;
+	}
 	if (!strcmp(name, "reload"))
 		need_theme = true;
 	need_workspaces = true;
 }
 
 static void ipc_connect(void) {
-	bar.ipc_fd = bliss_subscribe("workspace window reload");
+	bar.ipc_fd = bliss_subscribe("workspace window reload keyboard");
 	if (bar.ipc_fd >= 0) {
 		load_theme();
 		load_workspaces();
+		struct json *reply = bliss_request("get keyboard");
+		load_keyboard(json_get(reply, "result"));
+		json_free(reply);
 	}
 }
 
@@ -211,6 +230,7 @@ static const struct wl_output_listener output_listener = {
 
 static void output_destroy(struct bar_output *o) {
 	menu_close(); /* it may hang off this output's bar */
+	panel_output_gone(o);
 	if (bar.pointer_output == o)
 		bar.pointer_output = NULL;
 	if (o->frame)
@@ -251,6 +271,14 @@ static void update_hover(void) {
 
 static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
+	bar.pointer_in_panel = panel_owns(surface);
+	if (bar.pointer_in_panel) {
+		if (bar.cursor_device)
+			wp_cursor_shape_device_v1_set_shape(bar.cursor_device, serial,
+				WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+		panel_pointer_motion(wl_fixed_to_double(x), wl_fixed_to_double(y));
+		return;
+	}
 	bar.pointer_in_menu = menu_owns(surface);
 	if (bar.pointer_in_menu) {
 		if (bar.cursor_device)
@@ -272,6 +300,11 @@ static void pointer_enter(void *data, struct wl_pointer *pointer, uint32_t seria
 
 static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t serial,
 		struct wl_surface *surface) {
+	if (bar.pointer_in_panel) {
+		bar.pointer_in_panel = false;
+		panel_pointer_leave();
+		return;
+	}
 	if (bar.pointer_in_menu) {
 		bar.pointer_in_menu = false;
 		menu_pointer_leave();
@@ -284,6 +317,10 @@ static void pointer_leave(void *data, struct wl_pointer *pointer, uint32_t seria
 
 static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
 		wl_fixed_t x, wl_fixed_t y) {
+	if (bar.pointer_in_panel) {
+		panel_pointer_motion(wl_fixed_to_double(x), wl_fixed_to_double(y));
+		return;
+	}
 	if (bar.pointer_in_menu) {
 		menu_pointer_motion(wl_fixed_to_double(x), wl_fixed_to_double(y));
 		return;
@@ -294,6 +331,10 @@ static void pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time
 
 static void pointer_button(void *data, struct wl_pointer *pointer, uint32_t serial,
 		uint32_t time, uint32_t button, uint32_t state) {
+	if (bar.pointer_in_panel) {
+		panel_pointer_button(button, state);
+		return;
+	}
 	if (bar.pointer_in_menu) {
 		menu_pointer_button(button, state);
 		return;
@@ -329,6 +370,10 @@ static void pointer_frame(void *data, struct wl_pointer *pointer) {
 	if (!steps)
 		return;
 	bar.scroll_acc -= steps * SCROLL_STEP;
+	if (bar.pointer_in_panel) {
+		panel_pointer_scroll(steps);
+		return;
+	}
 	struct hit *h = hit_at(bar.pointer_output, bar.pointer_x);
 	if (h)
 		hit_scroll(h->module, h->index, steps);
@@ -464,8 +509,13 @@ static void handle_brightness_signal(int sig) {
 /* Test builds: commands on stdin stand in for the pointer.
  *   open        right-click the first tray item
  *   hover L R   hover row R of menu level L
- *   click L R   ...and release on it */
+ *   click L R   ...and release on it
+ *   panel M     open the panel of module M (clock, bell, power)
+ *   pmove X Y   point at X, Y in the panel
+ *   pclick X Y  click in the panel at X, Y (pright: right-click)
+ *   pscroll N   turn the wheel over the panel */
 void menu_test_pointer(int level, int row, bool click);
+void panel_test_click(double x, double y, uint32_t button);
 static void test_command(void) {
 	char line[64];
 	if (!fgets(line, sizeof(line), stdin))
@@ -483,6 +533,22 @@ static void test_command(void) {
 		menu_test_pointer(l, r, false);
 	} else if (sscanf(line, "click %d %d", &l, &r) == 2) {
 		menu_test_pointer(l, r, true);
+	} else if (!strncmp(line, "panel ", 6) && o) {
+		enum module m = !strncmp(line + 6, "clock", 5) ? MOD_CLOCK :
+			!strncmp(line + 6, "bell", 4) ? MOD_BELL : MOD_POWER;
+		bar.pointer_output = o;
+		for (int i = 0; i < o->nhits; i++)
+			if (o->hits[i].module == m)
+				bar.pointer_x = o->hits[i].x + 1;
+		hit_click(m, 0, 0x110);
+	} else if (sscanf(line, "pmove %d %d", &l, &r) == 2) {
+		panel_pointer_motion(l, r);
+	} else if (sscanf(line, "pclick %d %d", &l, &r) == 2) {
+		panel_test_click(l, r, 0x110);
+	} else if (sscanf(line, "pright %d %d", &l, &r) == 2) {
+		panel_test_click(l, r, 0x111);
+	} else if (sscanf(line, "pscroll %d", &l) == 1) {
+		panel_pointer_scroll(l);
 	}
 }
 #endif
@@ -522,6 +588,7 @@ int main(int argc, char *argv[]) {
 	int net_fd = net_init();
 	int clock_fd = clock_timer();
 	int tray_fd = tray_init();
+	dnd_init();
 	brightness_init();
 	int osd_fd = osd_init();
 	struct bliss_events events = {0};
@@ -615,6 +682,7 @@ int main(int argc, char *argv[]) {
 			/* Catch changes made with the monitor's own buttons */
 			brightness_refresh();
 			bar_redraw();
+			panel_redraw(); /* "5m ago", and the calendar's today */
 		}
 	}
 
