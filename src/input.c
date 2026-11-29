@@ -720,6 +720,7 @@ void seat_init(void) {
 /* Test builds only: pointer input without a pointer, through the same
  * paths a real mouse takes */
 void input_test_pointer(double x, double y, int button, bool pressed) {
+	idle_activity(); /* as the real handlers do */
 	wlr_cursor_warp_closest(server.cursor, NULL, x, y);
 	process_motion(now_msec(), true);
 	if (!button)

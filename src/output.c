@@ -136,6 +136,12 @@ void output_new(struct wl_listener *listener, void *data) {
 	if (!o)
 		return;
 	o->wlr_output = wlr_output;
+	o->powered = true;
+	/* Remember the mode, to come back in it after the monitor sleeps */
+	o->mode = wlr_output->current_mode;
+	o->mode_width = wlr_output->width;
+	o->mode_height = wlr_output->height;
+	o->mode_refresh = wlr_output->refresh;
 	wl_list_init(&o->layers);
 	o->workspace = 0;
 	o->mfact = config.mfact;
@@ -182,4 +188,43 @@ struct bliss_output *output_focused(void) {
 		return o;
 	return wl_list_empty(&server.outputs) ? NULL :
 		wl_container_of(server.outputs.next, o, link);
+}
+
+/* The monitor off (DPMS) or back on. Off, it keeps its place in the layout
+ * and its windows; on, it comes back in the mode it had and draws everything
+ * again, since what it showed before is gone. */
+void output_set_power(struct bliss_output *o, bool on) {
+	if (o->powered == on)
+		return;
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, on);
+	if (on) {
+		if (o->mode)
+			wlr_output_state_set_mode(&state, o->mode);
+		else if (o->mode_width > 0)
+			wlr_output_state_set_custom_mode(&state, o->mode_width, o->mode_height,
+				o->mode_refresh);
+	}
+	bool ok = wlr_output_commit_state(o->wlr_output, &state);
+	wlr_output_state_finish(&state);
+	if (!ok) {
+		wlr_log(WLR_ERROR, "couldn't turn %s %s", o->wlr_output->name, on ? "on" : "off");
+		return;
+	}
+	o->powered = on;
+	if (on) {
+		wlr_damage_ring_add_whole(&o->scene_output->damage_ring);
+		wlr_output_schedule_frame(o->wlr_output);
+	}
+	ipc_event_output_power(o);
+}
+
+/* Any key or pointer movement brings sleeping monitors back, so a crashed
+ * idle daemon can't leave you in the dark */
+void outputs_wake(void) {
+	struct bliss_output *o;
+	wl_list_for_each(o, &server.outputs, link)
+		if (!o->powered)
+			output_set_power(o, true);
 }

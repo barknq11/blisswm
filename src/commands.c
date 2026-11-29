@@ -456,6 +456,17 @@ static bool cmd_theme(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* Monitors off or on, for idle daemons and keybinds */
+static bool cmd_dpms(struct cmd_ctx *ctx) {
+	const char *a = ctx->argc == 2 ? ctx->argv[1] : "";
+	if (strcmp(a, "on") && strcmp(a, "off") && strcmp(a, "toggle"))
+		return fail(ctx, "dpms wants on, off or toggle", NULL);
+	struct bliss_output *o;
+	wl_list_for_each(o, &server.outputs, link)
+		output_set_power(o, !strcmp(a, "toggle") ? !o->powered : !strcmp(a, "on"));
+	return true;
+}
+
 static bool cmd_overview(struct cmd_ctx *ctx) {
 	overview_toggle();
 	return true;
@@ -568,11 +579,12 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 			sb_json_str(sb, o->wlr_output->name);
 			sb_printf(sb, ",\"x\":%d,\"y\":%d,\"width\":%d,\"height\":%d,"
 				"\"refresh\":%.3f,\"scale\":%.2f,\"workspace\":%d,"
-				"\"master_ratio\":%.2f,\"master_count\":%d,\"focused\":%s}",
+				"\"master_ratio\":%.2f,\"master_count\":%d,\"focused\":%s,"
+				"\"power\":%s}",
 				o->box.x, o->box.y, o->box.width, o->box.height,
 				o->wlr_output->refresh / 1000.0, o->wlr_output->scale,
 				o->workspace + 1, o->mfact, o->nmaster,
-				output_focused() == o ? "true" : "false");
+				output_focused() == o ? "true" : "false", o->powered ? "true" : "false");
 			first = false;
 		}
 		sb_puts(sb, "]");
@@ -625,6 +637,7 @@ static const struct {
 	{"resize", cmd_resize},
 	{"layout", cmd_layout},
 	{"overview", cmd_overview},
+	{"dpms", cmd_dpms},
 #ifdef BLISSWM_TEST
 	{"test_pointer", cmd_test_pointer},
 	{"test_key", cmd_test_key},

@@ -3,6 +3,7 @@
 #include <wlr/types/wlr_foreign_toplevel_management_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_idle_notify_v1.h>
+#include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_relative_pointer_v1.h>
@@ -152,6 +153,20 @@ static struct wl_list inhibitors = {&inhibitors, &inhibitors};
 void idle_activity(void) {
 	if (idle_notifier)
 		wlr_idle_notifier_v1_notify_activity(idle_notifier, server.seat);
+	outputs_wake();
+}
+
+/* ---- output power (wlr-output-power-management): idle daemons turn the
+ * monitor off and on with it ---- */
+
+static struct wlr_output_power_manager_v1 *power_mgr;
+static struct wl_listener power_set_mode;
+
+static void handle_power_set_mode(struct wl_listener *listener, void *data) {
+	struct wlr_output_power_v1_set_mode_event *event = data;
+	struct bliss_output *o = event->output->data;
+	if (o)
+		output_set_power(o, event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
 }
 
 /* An inhibitor only counts while its window is on screen, so a video on a
@@ -436,6 +451,10 @@ void protocols_init(void) {
 	wl_signal_add(&lock_mgr->events.new_lock, &new_lock);
 
 	tearing_mgr = wlr_tearing_control_manager_v1_create(d, 1);
+
+	power_mgr = wlr_output_power_manager_v1_create(d);
+	power_set_mode.notify = handle_power_set_mode;
+	wl_signal_add(&power_mgr->events.set_mode, &power_set_mode);
 }
 
 void protocols_finish(void) {
@@ -443,6 +462,7 @@ void protocols_finish(void) {
 	wl_list_remove(&new_inhibitor.link);
 	wl_list_remove(&request_activate.link);
 	wl_list_remove(&new_lock.link);
+	wl_list_remove(&power_set_mode.link);
 	if (server.lock)
 		lock_detach();
 }

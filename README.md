@@ -33,7 +33,8 @@ In `get windows`, X11 windows have `"xwayland": true` and their WM_CLASS as
 `app_id`, which is also what rules match.
 
 Also supported: pointer locking and raw mouse motion for games, idle
-inhibit (videos keep the screen awake) and idle notify (swayidle), window
+inhibit (videos keep the screen awake) and idle notify (swayidle, hypridle),
+output power management (their `dpms off`, or `wlopm`), window
 activation (a link click raises the browser), foreign-toplevel (taskbars,
 `rofi -show window`), session lock (swaylock), and tearing for fullscreen
 games when `allow_tearing on` is set in `general`. Tearing applies to games
@@ -254,6 +255,7 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 | `kill` | End the focused window's process, for apps that ignore `close` |
 | `workspace N\|next\|prev\|back`, `move_to_workspace N [follow]` | Ten workspaces. `back` returns to the previous one; `follow` goes along with the window |
 | `overview` | Show or hide the overview |
+| `dpms on\|off\|toggle` | Turn the monitors off or on (any key or mouse movement also wakes them) |
 | `theme NAME`, `reload`, `quit` | |
 | `get windows\|focused\|workspaces\|outputs\|theme\|version` | Query state as JSON |
 
@@ -263,7 +265,7 @@ blissctl get windows
 blissctl subscribe workspace focus
 ```
 
-`subscribe [workspace window focus reload]` keeps the connection open and
+`subscribe [workspace window focus reload output]` keeps the connection open and
 prints one JSON event per line, for bars and scripts.
 
 The socket is `$XDG_RUNTIME_DIR/blisswm-$WAYLAND_DISPLAY.sock`, also exported to

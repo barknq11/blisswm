@@ -18,7 +18,8 @@ WAYLAND_PROTOCOLS = $(shell $(PKG_CONFIG) --variable=pkgdatadir wayland-protocol
 WAYLAND_SCANNER   = $(shell $(PKG_CONFIG) --variable=wayland_scanner wayland-scanner)
 
 # Generated server headers for protocols wlroots doesn't ship enum headers for
-PROTO_HEADERS = build/wlr-layer-shell-unstable-v1-protocol.h
+PROTO_HEADERS = build/wlr-layer-shell-unstable-v1-protocol.h \
+                build/wlr-output-power-management-unstable-v1-protocol.h
 GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)

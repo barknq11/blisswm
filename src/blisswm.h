@@ -74,6 +74,10 @@ struct bliss_output {
 	struct wl_list layers; /* bliss_layer.link */
 	int workspace;
 	int prev_workspace; /* for `workspace back` */
+	/* DPMS: off keeps its place and windows; on comes back in this mode */
+	bool powered;
+	struct wlr_output_mode *mode;
+	int mode_width, mode_height, mode_refresh;
 	struct bsp_node *bsp[NUM_WORKSPACES]; /* dwindle trees */
 	int nmaster;
 	float mfact;
@@ -353,6 +357,7 @@ void ipc_init(const char *wayland_socket);
 void ipc_finish(void);
 const char *ipc_socket_path(void);
 void ipc_event_workspace(struct bliss_output *o);
+void ipc_event_output_power(struct bliss_output *o);
 void ipc_event_window(const char *event, struct bliss_toplevel *t);
 void ipc_event_reload(bool ok, const char *error);
 
@@ -446,6 +451,10 @@ void effects_toplevel_create(struct bliss_toplevel *t);
 void effects_toplevel_update(struct bliss_toplevel *t);
 void effects_layer_create(struct bliss_layer *l);
 void effects_layer_update(struct bliss_layer *l);
+
+/* output.c: monitor power */
+void output_set_power(struct bliss_output *o, bool on);
+void outputs_wake(void);
 
 /* dwindle.c: the Hyprland-style layout */
 struct bsp_node;

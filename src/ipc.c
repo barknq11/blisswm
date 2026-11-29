@@ -21,7 +21,8 @@ enum {
 	EV_WINDOW = 1 << 1,
 	EV_FOCUS = 1 << 2,
 	EV_RELOAD = 1 << 3,
-	EV_ALL = EV_WORKSPACE | EV_WINDOW | EV_FOCUS | EV_RELOAD,
+	EV_OUTPUT = 1 << 4,
+	EV_ALL = EV_WORKSPACE | EV_WINDOW | EV_FOCUS | EV_RELOAD | EV_OUTPUT,
 };
 
 struct ipc_client {
@@ -110,6 +111,8 @@ static uint32_t event_mask(const char *name) {
 		return EV_FOCUS;
 	if (!strcmp(name, "reload"))
 		return EV_RELOAD;
+	if (!strcmp(name, "output"))
+		return EV_OUTPUT;
 	return 0;
 }
 
@@ -230,6 +233,17 @@ void ipc_event_workspace(struct bliss_output *o) {
 	json_workspace(&sb, o, o->workspace);
 	sb_puts(&sb, "}");
 	broadcast(EV_WORKSPACE, &sb);
+	sb_free(&sb);
+}
+
+void ipc_event_output_power(struct bliss_output *o) {
+	if (!anyone_listening(EV_OUTPUT))
+		return;
+	struct strbuf sb = {0};
+	sb_puts(&sb, "{\"event\":\"output_power\",\"output\":");
+	sb_json_str(&sb, o->wlr_output->name);
+	sb_printf(&sb, ",\"power\":%s}", o->powered ? "true" : "false");
+	broadcast(EV_OUTPUT, &sb);
 	sb_free(&sb);
 }
 
