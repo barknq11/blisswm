@@ -523,6 +523,7 @@ int main(int argc, char *argv[]) {
 	int clock_fd = clock_timer();
 	int tray_fd = tray_init();
 	brightness_init();
+	int osd_fd = osd_init();
 	struct bliss_events events = {0};
 
 	bar.running = true;
@@ -535,6 +536,8 @@ int main(int argc, char *argv[]) {
 			int steps = bright_steps;
 			bright_steps = 0;
 			brightness_set(bar.brightness + 10 * steps);
+			if (bar.bright_ok)
+				osd_show(OSD_BRIGHTNESS, bar.brightness, false);
 		}
 		while (wl_display_prepare_read(bar.display) != 0)
 			wl_display_dispatch_pending(bar.display);
@@ -548,6 +551,7 @@ int main(int argc, char *argv[]) {
 			{clock_fd, POLLIN, 0},
 			{tray_fd, (short)tray_poll_events(), 0},
 			{brightness_fd(), POLLIN, 0},
+			{osd_fd, POLLIN, 0},
 #ifdef BLISSBAR_TEST
 			{STDIN_FILENO, POLLIN, 0},
 #endif
@@ -589,8 +593,10 @@ int main(int argc, char *argv[]) {
 		tray_dispatch();
 		if (fds[6].revents)
 			brightness_readable();
-#ifdef BLISSBAR_TEST
 		if (fds[7].revents)
+			osd_timer();
+#ifdef BLISSBAR_TEST
+		if (fds[8].revents)
 			test_command();
 #endif
 		if (fds[4].revents) {
@@ -612,6 +618,7 @@ int main(int argc, char *argv[]) {
 		}
 	}
 
+	osd_finish();
 	struct bar_output *o, *tmp;
 	wl_list_for_each_safe(o, tmp, &bar.outputs, link)
 		output_destroy(o);

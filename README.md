@@ -116,6 +116,11 @@ It redraws only when something changes: blisswm's IPC for workspaces,
 `pactl subscribe` for volume (PulseAudio or PipeWire), netlink for the
 network, and a timer on the minute for the clock.
 
+When volume or brightness changes from somewhere other than the bar (media
+keys, `wpctl`, pavucontrol, an app), an OSD at the bottom of the screen shows
+the level for a moment and fades away; clicks go through it. Scrolling the
+bar doesn't show it, since the bar already does.
+
 Brightness is the monitor's own backlight over DDC/CI, through `ddcutil`
 (you need access to `/dev/i2c-*`: the `i2c` group, or the uaccess rule
 ddcutil ships). Each call takes a quarter second, so they run in the

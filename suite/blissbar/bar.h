@@ -164,6 +164,13 @@ void brightness_readable(void);
 void brightness_set(int percent);
 void brightness_refresh(void);
 
+/* osd.c: the volume and brightness popup */
+enum osd_kind { OSD_VOLUME, OSD_BRIGHTNESS };
+int osd_init(void); /* its hide timer's fd */
+void osd_show(enum osd_kind kind, int value, bool muted);
+void osd_timer(void);
+void osd_finish(void);
+
 /* tray.c */
 extern struct tray_item tray_items[MAX_TRAY_ITEMS];
 extern int tray_count;

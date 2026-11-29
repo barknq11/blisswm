@@ -38,11 +38,18 @@ static void refresh(void) {
 	char *start = pct;
 	while (start > out && start[-1] >= '0' && start[-1] <= '9')
 		start--;
-	bar.volume = atoi(start);
-	bar.audio_ok = true;
-
+	int volume = atoi(start);
 	out = read_command("pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null");
-	bar.muted = out && strstr(out, "yes");
+	bool muted = out && strstr(out, "yes");
+
+	/* Changed by something other than the bar (keys, pavucontrol, an app):
+	 * show the OSD. The bar's own changes are already in bar.volume. */
+	bool was_ok = bar.audio_ok;
+	if (was_ok && (volume != bar.volume || muted != bar.muted))
+		osd_show(OSD_VOLUME, volume, muted);
+	bar.volume = volume;
+	bar.muted = muted;
+	bar.audio_ok = true;
 	bar_redraw();
 }
 
