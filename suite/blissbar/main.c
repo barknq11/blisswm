@@ -22,17 +22,6 @@
 
 struct bar bar = {.ipc_fd = -1};
 
-/* Everforest, the default theme, until blisswm tells us its own */
-static const struct theme fallback_theme = {
-	.bg = {0x2d / 255.0, 0x35 / 255.0, 0x3b / 255.0},
-	.surface = {0x34 / 255.0, 0x3f / 255.0, 0x44 / 255.0},
-	.border = {0x47 / 255.0, 0x52 / 255.0, 0x58 / 255.0},
-	.accent = {0xa7 / 255.0, 0xc0 / 255.0, 0x80 / 255.0},
-	.text = {0xd3 / 255.0, 0xc6 / 255.0, 0xaa / 255.0},
-	.muted = {0x85 / 255.0, 0x92 / 255.0, 0x89 / 255.0},
-	.urgent = {0xe6 / 255.0, 0x7e / 255.0, 0x80 / 255.0},
-};
-
 void spawn(const char *const argv[]) {
 	pid_t pid = fork();
 	if (pid == 0) {
@@ -46,24 +35,8 @@ void spawn(const char *const argv[]) {
 
 /* ---- blisswm state ---- */
 
-static void parse_color(const char *hex, struct color *c) {
-	unsigned int r, g, b;
-	if (hex && sscanf(hex, "#%02x%02x%02x", &r, &g, &b) == 3)
-		*c = (struct color){r / 255.0, g / 255.0, b / 255.0};
-}
-
 static void load_theme(void) {
-	bar.theme = fallback_theme;
-	struct json *reply = bliss_request("get theme");
-	struct json *t = json_get(reply, "result");
-	parse_color(json_str(json_get(t, "bg"), NULL), &bar.theme.bg);
-	parse_color(json_str(json_get(t, "surface"), NULL), &bar.theme.surface);
-	parse_color(json_str(json_get(t, "border"), NULL), &bar.theme.border);
-	parse_color(json_str(json_get(t, "accent"), NULL), &bar.theme.accent);
-	parse_color(json_str(json_get(t, "text"), NULL), &bar.theme.text);
-	parse_color(json_str(json_get(t, "muted"), NULL), &bar.theme.muted);
-	parse_color(json_str(json_get(t, "urgent"), NULL), &bar.theme.urgent);
-	json_free(reply);
+	theme_load(&bar.theme);
 }
 
 static void load_workspaces(void) {
@@ -118,68 +91,6 @@ static void ipc_connect(void) {
 
 /* ---- drawing ---- */
 
-static void buffer_release(void *data, struct wl_buffer *wl_buffer) {
-	struct buffer *b = data;
-	b->busy = false;
-}
-
-static const struct wl_buffer_listener buffer_listener = {.release = buffer_release};
-
-void buffer_destroy(struct buffer *b) {
-	if (b->cairo)
-		cairo_surface_destroy(b->cairo);
-	if (b->wl_buffer)
-		wl_buffer_destroy(b->wl_buffer);
-	if (b->data)
-		munmap(b->data, b->size);
-	*b = (struct buffer){0};
-}
-
-bool buffer_create(struct buffer *b, int width, int height) {
-	int stride = cairo_format_stride_for_width(CAIRO_FORMAT_ARGB32, width);
-	size_t size = (size_t)stride * height;
-	int fd = memfd_create("blissbar", MFD_CLOEXEC);
-	if (fd < 0)
-		return false;
-	if (ftruncate(fd, size) < 0) {
-		close(fd);
-		return false;
-	}
-	void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	if (data == MAP_FAILED) {
-		close(fd);
-		return false;
-	}
-	struct wl_shm_pool *pool = wl_shm_create_pool(bar.shm, fd, size);
-	b->wl_buffer = wl_shm_pool_create_buffer(pool, 0, width, height, stride,
-		WL_SHM_FORMAT_ARGB8888);
-	wl_shm_pool_destroy(pool);
-	close(fd);
-	wl_buffer_add_listener(b->wl_buffer, &buffer_listener, b);
-	b->data = data;
-	b->size = size;
-	b->width = width;
-	b->height = height;
-	b->cairo = cairo_image_surface_create_for_data(data, CAIRO_FORMAT_ARGB32,
-		width, height, stride);
-	return true;
-}
-
-struct buffer *buffer_pick(struct buffer buffers[2], int width, int height) {
-	for (int i = 0; i < 2; i++) {
-		struct buffer *b = &buffers[i];
-		if (b->busy)
-			continue;
-		if (b->width != width || b->height != height) {
-			buffer_destroy(b);
-			if (!buffer_create(b, width, height))
-				return NULL;
-		}
-		return b;
-	}
-	return NULL;
-}
-
 static void render(struct bar_output *o);
 
 static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
@@ -198,7 +109,7 @@ static void render(struct bar_output *o) {
 		return;
 	}
 	int width = o->width * o->scale, height = o->height * o->scale;
-	struct buffer *b = buffer_pick(o->buffers, width, height);
+	struct buffer *b = buffer_pick(bar.shm, o->buffers, width, height);
 	if (!b) {
 		o->dirty = true;
 		return;
@@ -592,7 +503,7 @@ int main(int argc, char *argv[]) {
 	sigaction(SIGUSR2, &bright_sa, NULL);
 
 	wl_list_init(&bar.outputs);
-	bar.theme = fallback_theme;
+	theme_load(&bar.theme);
 	bar.display = wl_display_connect(NULL);
 	if (!bar.display) {
 		fprintf(stderr, "blissbar: can't connect to a Wayland compositor\n");

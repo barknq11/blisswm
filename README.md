@@ -132,6 +132,23 @@ square, with submenus opening on hover; clicking anywhere else closes them.
 Building it needs `libcairo2-dev libpango1.0-dev librsvg2-dev libsystemd-dev`; icons use Material Symbols Outlined and text
 JetBrainsMono Nerd Font.
 
+## The suite: blissnotify
+
+`blissnotify` shows notifications (the freedesktop spec, so every app's notifications arrive):
+square popups at the top right below the bar, in the theme, with the app's
+picture, its name, the summary and the body, and buttons for its actions.
+They slide in from the edge and fade out; the default config starts it.
+
+- Click a popup for its default action (Discord opens the chat), or a button
+- Right-click dismisses it, middle-click dismisses them all
+- They wait while the pointer is over them; critical ones wait for you
+- While a fullscreen window has focus, only critical ones show
+
+`blissnotify dnd [on|off|toggle]` (Mod+n) turns do-not-disturb on and off;
+`blissnotify restore` (Mod+Shift+n) brings the last one back; `blissnotify
+dismiss` clears the screen. Clicking an action hands the app an activation
+token, so it can bring its window forward.
+
 ## Logging in
 
 ```

@@ -23,7 +23,7 @@ GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: blisswm blissctl blissbar
+all: blisswm blissctl blissbar blissnotify
 
 # ---- the suite ----
 
@@ -31,19 +31,27 @@ SUITE_PKGS = wayland-client cairo pangocairo libsystemd librsvg-2.0
 SUITE_CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O2 -g -Ibuild/suite \
                $(shell $(PKG_CONFIG) --cflags $(SUITE_PKGS))
 SUITE_LIBS = $(shell $(PKG_CONFIG) --libs $(SUITE_PKGS))
-SUITE_COMMON = suite/common/json.c suite/common/ipc.c
+SUITE_COMMON = $(wildcard suite/common/*.c)
+SUITE_COMMON_H = $(wildcard suite/common/*.h)
 
 # Client side of the protocols the bar speaks; cursor-shape pulls in the
 # tablet interfaces, and layer-shell the xdg ones
-SUITE_PROTOCOLS = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-v2
+SUITE_PROTOCOLS = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-v2 xdg-activation-v1
 SUITE_PROTO_H = $(SUITE_PROTOCOLS:%=build/suite/%-client-protocol.h)
 SUITE_PROTO_C = $(SUITE_PROTOCOLS:%=build/suite/%-protocol.c)
 
 BLISSBAR_SRCS = $(wildcard suite/blissbar/*.c)
 
 blissbar: $(BLISSBAR_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
-          suite/blissbar/bar.h suite/common/json.h suite/common/ipc.h Makefile
+          suite/blissbar/bar.h $(SUITE_COMMON_H) Makefile
 	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSBAR_SRCS) $(SUITE_COMMON) \
+		$(SUITE_PROTO_C) $(SUITE_LIBS)
+
+BLISSNOTIFY_SRCS = $(wildcard suite/blissnotify/*.c)
+
+blissnotify: $(BLISSNOTIFY_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
+             suite/blissnotify/notify.h $(SUITE_COMMON_H) Makefile
+	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSNOTIFY_SRCS) $(SUITE_COMMON) \
 		$(SUITE_PROTO_C) $(SUITE_LIBS)
 
 build/suite/wlr-layer-shell-unstable-v1.xml: protocols/wlr-layer-shell-unstable-v1.xml | build/suite
@@ -52,6 +60,8 @@ build/suite/xdg-shell.xml: | build/suite
 	cp $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
 build/suite/cursor-shape-v1.xml: | build/suite
 	cp $(WAYLAND_PROTOCOLS)/staging/cursor-shape/cursor-shape-v1.xml $@
+build/suite/xdg-activation-v1.xml: | build/suite
+	cp $(WAYLAND_PROTOCOLS)/staging/xdg-activation/xdg-activation-v1.xml $@
 build/suite/tablet-v2.xml: | build/suite
 	cp $(WAYLAND_PROTOCOLS)/stable/tablet/tablet-v2.xml $@
 build/suite/%-client-protocol.h: build/suite/%.xml
@@ -85,12 +95,13 @@ build:
 	mkdir -p build
 
 clean:
-	rm -rf build blisswm blissctl blissbar
+	rm -rf build blisswm blissctl blissbar blissnotify
 
-install: blisswm blissctl blissbar
+install: blisswm blissctl blissbar blissnotify
 	install -Dm755 blisswm $(DESTDIR)$(BINDIR)/blisswm
 	install -Dm755 blissctl $(DESTDIR)$(BINDIR)/blissctl
 	install -Dm755 blissbar $(DESTDIR)$(BINDIR)/blissbar
+	install -Dm755 blissnotify $(DESTDIR)$(BINDIR)/blissnotify
 	# Written straight to the destination, so `sudo make install` leaves
 	# nothing root-owned in build/
 	install -d $(DESTDIR)$(WAYLAND_SESSIONS_DIR)
@@ -107,7 +118,7 @@ install: blisswm blissctl blissbar
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/blisswm $(DESTDIR)$(BINDIR)/blissctl \
-		$(DESTDIR)$(BINDIR)/blissbar \
+		$(DESTDIR)$(BINDIR)/blissbar $(DESTDIR)$(BINDIR)/blissnotify \
 		$(DESTDIR)$(BINDIR)/blisswm-session \
 		$(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop \
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf

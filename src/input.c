@@ -695,6 +695,8 @@ void seat_init(void) {
 	wl_signal_add(&server.backend->events.new_input, &server.new_input);
 
 	server.seat = wlr_seat_create(server.display, "seat0");
+	/* There's always a cursor, even before (or without) a mouse */
+	wlr_seat_set_capabilities(server.seat, WL_SEAT_CAPABILITY_POINTER);
 	server.request_cursor.notify = request_cursor;
 	wl_signal_add(&server.seat->events.request_set_cursor, &server.request_cursor);
 	server.pointer_focus_change.notify = pointer_focus_change;

@@ -62,6 +62,8 @@ void toplevel_set_fullscreen(struct bliss_toplevel *t, bool fullscreen) {
 		wlr_scene_node_set_enabled(&t->border[i]->node, !fullscreen);
 	toplevel_reparent(t);
 	arrange(t->output);
+	/* So the notifier can hold back while a game has the screen */
+	ipc_event_window("window_fullscreen", t);
 }
 
 /* dwm's master/stack: nmaster windows share the left column, the rest

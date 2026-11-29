@@ -5,7 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "bar.h"
+#include "icon.h"
 
 /* Finding a named icon the way desktops do, minus the full index.theme
  * machinery: try the app's own icon path, then the user's theme and what it
@@ -228,6 +228,34 @@ cairo_surface_t *icon_load_pixmap(int width, int height, const uint8_t *argb, in
 			r = r * a / 255;
 			g = g * a / 255;
 			b = b * a / 255;
+			row[x] = a << 24 | r << 16 | g << 8 | b;
+		}
+	}
+	cairo_surface_mark_dirty(src);
+	cairo_surface_t *out = fit(src, width, height, size);
+	cairo_surface_destroy(src);
+	return out;
+}
+
+/* Notifications' image-data: RGB or RGBA rows, 8 bits a channel, not
+ * premultiplied */
+cairo_surface_t *icon_load_rgba(int width, int height, int rowstride, bool alpha,
+		const uint8_t *data, int size) {
+	if (width <= 0 || height <= 0 || width > 4096 || height > 4096)
+		return NULL;
+	int channels = alpha ? 4 : 3;
+	if (rowstride < width * channels)
+		return NULL;
+	cairo_surface_t *src = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+	uint8_t *dst = cairo_image_surface_get_data(src);
+	int stride = cairo_image_surface_get_stride(src);
+	for (int y = 0; y < height; y++) {
+		uint32_t *row = (uint32_t *)(dst + y * stride);
+		const uint8_t *in = data + (size_t)y * rowstride;
+		for (int x = 0; x < width; x++) {
+			const uint8_t *p = in + x * channels;
+			uint32_t a = alpha ? p[3] : 255;
+			uint32_t r = p[0] * a / 255, g = p[1] * a / 255, b = p[2] * a / 255;
 			row[x] = a << 24 | r << 16 | g << 8 | b;
 		}
 	}

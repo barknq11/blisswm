@@ -363,7 +363,7 @@ static void level_render(struct menu_level *lv) {
 	if (!lv->configured || !menu.output)
 		return;
 	int scale = menu.output->scale;
-	struct buffer *b = buffer_pick(lv->buffers, lv->width * scale, lv->height * scale);
+	struct buffer *b = buffer_pick(bar.shm, lv->buffers, lv->width * scale, lv->height * scale);
 	if (!b)
 		return;
 	cairo_t *cr = cairo_create(b->cairo);

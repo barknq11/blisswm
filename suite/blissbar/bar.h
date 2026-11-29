@@ -6,18 +6,13 @@
 #include <stdint.h>
 #include <wayland-client.h>
 
+#include "../common/icon.h"
+#include "../common/shm.h"
+#include "../common/theme.h"
+
 #define BAR_HEIGHT 30
 #define MAX_WORKSPACES 10
 #define MAX_HITS 32
-
-struct color {
-	double r, g, b;
-};
-
-/* The seven colour roles every blisswm theme has */
-struct theme {
-	struct color bg, surface, border, accent, text, muted, urgent;
-};
 
 /* Things on the bar the pointer can act on */
 enum module {
@@ -58,15 +53,6 @@ struct hit {
 	int x, width;
 	enum module module;
 	int index;
-};
-
-struct buffer {
-	struct wl_buffer *wl_buffer;
-	void *data;
-	size_t size;
-	int width, height; /* pixels */
-	cairo_surface_t *cairo;
-	bool busy;
 };
 
 struct bar_output {
@@ -147,10 +133,6 @@ extern struct bar bar;
 /* main.c */
 void bar_redraw(void);
 void spawn(const char *const argv[]);
-bool buffer_create(struct buffer *b, int width, int height);
-void buffer_destroy(struct buffer *b);
-/* A free buffer of this size from the pair, (re)made as needed */
-struct buffer *buffer_pick(struct buffer buffers[2], int width, int height);
 
 /* menu.c: tray menus over com.canonical.dbusmenu */
 bool menu_open(struct tray_item *it, struct bar_output *o, int anchor_x, uint32_t serial);
@@ -193,10 +175,6 @@ cairo_surface_t *tray_icon(struct tray_item *it, int size);
 struct sd_bus *tray_bus(void);
 void tray_activate(struct tray_item *it, struct bar_output *o, int cell_x, uint32_t button);
 void tray_scroll(struct tray_item *it, int steps);
-
-/* icon.c */
-cairo_surface_t *icon_load_name(const char *name, const char *theme_path, int size);
-cairo_surface_t *icon_load_pixmap(int width, int height, const uint8_t *argb, int size);
 
 /* net.c: netlink tells us when links, addresses or routes change */
 int net_init(void);

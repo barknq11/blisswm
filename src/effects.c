@@ -110,14 +110,26 @@ void effects_layer_create(struct bliss_layer *l) {
 	wlr_scene_node_set_enabled(&l->blur->node, false);
 }
 
+static void find_main_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	struct bliss_layer *l = data;
+	struct wlr_scene_surface *s = wlr_scene_surface_try_from_buffer(buffer);
+	if (s && s->surface == l->surface->surface)
+		wlr_scene_blur_set_transparency_mask_source(l->blur, buffer);
+}
+
 void effects_layer_update(struct bliss_layer *l) {
 	if (!l->blur)
 		return;
 	bool on = config.blur && layer_blurs(l);
 	wlr_scene_node_set_enabled(&l->blur->node, on);
-	if (on)
+	if (on) {
 		wlr_scene_blur_set_size(l->blur, l->surface->surface->current.width,
 			l->surface->surface->current.height);
+		/* Blur only where it draws: a notification stack's gaps, or a
+		 * launcher's transparent corners, show what's really behind */
+		if (!wlr_scene_blur_get_transparency_mask_source(l->blur))
+			wlr_scene_node_for_each_buffer(&l->scene->tree->node, find_main_buffer, l);
+	}
 	else if (l->mapped)
 		/* Wallpapers and desktop widgets are part of the blurred layer */
 		effects_background_changed(l->output);
