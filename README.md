@@ -214,6 +214,25 @@ open, or "Show in folder").
 It captures with wlr-screencopy itself (no grim or slurp), and needs `wl-copy`
 for the clipboard and `notify-send` for the notification.
 
+## The suite: blisslock
+
+`blisslock` is the lock screen: your wallpaper blurred and darkened, a big clock
+and the date, and a square password field that shows a square per character.
+A wrong password shakes it and turns it the theme's urgent colour; caps lock
+is pointed out. It uses ext-session-lock, so blisswm shows nothing else until
+it unlocks, and stays locked if it crashes.
+
+`blisslock -f` goes to the background once the screen is locked, for idle
+daemons and before-sleep hooks (`swayidle ... before-sleep 'blisslock -f'`).
+
+The password is checked with PAM on a thread of its own, in locked memory
+wiped after each try. `make install` puts its PAM file in
+`/etc/pam.d/blisslock` (the same as swaylock's: `@include common-auth`).
+
+If it ever won't unlock: Ctrl+Alt+F3, log in, and run
+`WAYLAND_DISPLAY=wayland-0 blisslock` (or swaylock); a new locker takes over
+the lock, and you unlock that one.
+
 ## Logging in
 
 ```

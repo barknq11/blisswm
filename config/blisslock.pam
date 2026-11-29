@@ -1,0 +1,5 @@
+#
+# PAM configuration for blisslock, the blisswm suite's lock screen.
+# Like swaylock's: check the password the way logging in does.
+#
+@include common-auth

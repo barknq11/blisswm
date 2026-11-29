@@ -24,7 +24,7 @@ GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot
+all: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock
 
 # ---- the suite ----
 
@@ -38,7 +38,7 @@ SUITE_COMMON_H = $(wildcard suite/common/*.h)
 # Client side of the protocols the bar speaks; cursor-shape pulls in the
 # tablet interfaces, and layer-shell the xdg ones
 SUITE_PROTOCOLS = wlr-layer-shell-unstable-v1 xdg-shell cursor-shape-v1 tablet-v2 xdg-activation-v1 \
-                  wlr-screencopy-unstable-v1
+                  wlr-screencopy-unstable-v1 ext-session-lock-v1
 SUITE_PROTO_H = $(SUITE_PROTOCOLS:%=build/suite/%-client-protocol.h)
 SUITE_PROTO_C = $(SUITE_PROTOCOLS:%=build/suite/%-protocol.c)
 
@@ -77,10 +77,19 @@ blissshot: $(BLISSSHOT_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
 	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSSHOT_SRCS) $(SUITE_COMMON) \
 		$(SUITE_PROTO_C) $(SUITE_LIBS)
 
+BLISSLOCK_SRCS = $(wildcard suite/blisslock/*.c)
+
+blisslock: $(BLISSLOCK_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
+           suite/blisslock/lock.h $(SUITE_COMMON_H) Makefile
+	$(CC) $(SUITE_CFLAGS) -pthread $(LDFLAGS) -o $@ $(BLISSLOCK_SRCS) $(SUITE_COMMON) \
+		$(SUITE_PROTO_C) $(SUITE_LIBS) -lpam
+
 build/suite/wlr-layer-shell-unstable-v1.xml: protocols/wlr-layer-shell-unstable-v1.xml | build/suite
 	cp $< $@
 build/suite/wlr-screencopy-unstable-v1.xml: protocols/wlr-screencopy-unstable-v1.xml | build/suite
 	cp $< $@
+build/suite/ext-session-lock-v1.xml: | build/suite
+	cp $(WAYLAND_PROTOCOLS)/staging/ext-session-lock/ext-session-lock-v1.xml $@
 build/suite/xdg-shell.xml: | build/suite
 	cp $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
 build/suite/cursor-shape-v1.xml: | build/suite
@@ -120,9 +129,9 @@ build:
 	mkdir -p build
 
 clean:
-	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot
+	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock
 
-install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot
+install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock
 	install -Dm755 blisswm $(DESTDIR)$(BINDIR)/blisswm
 	install -Dm755 blissctl $(DESTDIR)$(BINDIR)/blissctl
 	install -Dm755 blissbar $(DESTDIR)$(BINDIR)/blissbar
@@ -130,6 +139,9 @@ install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot
 	install -Dm755 blisslaunch $(DESTDIR)$(BINDIR)/blisslaunch
 	install -Dm755 blisswall $(DESTDIR)$(BINDIR)/blisswall
 	install -Dm755 blissshot $(DESTDIR)$(BINDIR)/blissshot
+	install -Dm755 blisslock $(DESTDIR)$(BINDIR)/blisslock
+	# PAM looks in /etc/pam.d whatever the prefix
+	install -Dm644 config/blisslock.pam $(DESTDIR)/etc/pam.d/blisslock
 	# Written straight to the destination, so `sudo make install` leaves
 	# nothing root-owned in build/
 	install -d $(DESTDIR)$(WAYLAND_SESSIONS_DIR)
@@ -148,6 +160,7 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/blisswm $(DESTDIR)$(BINDIR)/blissctl \
 		$(DESTDIR)$(BINDIR)/blissbar $(DESTDIR)$(BINDIR)/blissnotify \
 		$(DESTDIR)$(BINDIR)/blisslaunch $(DESTDIR)$(BINDIR)/blisswall $(DESTDIR)$(BINDIR)/blissshot \
+		$(DESTDIR)$(BINDIR)/blisslock $(DESTDIR)/etc/pam.d/blisslock \
 		$(DESTDIR)$(BINDIR)/blisswm-session \
 		$(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop \
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf
