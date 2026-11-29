@@ -45,7 +45,7 @@ puts `blisswm-portals.conf` where xdg-desktop-portal finds it; when blisswm is
 your session (not nested) it exports its environment to D-Bus at startup.
 
 Layer-shell clients work: bars (waybar), launchers (rofi, fuzzel), wallpapers
-(swaybg) and notification daemons (mako). Bars reserve their space, fullscreen
+(swaybg, or the suite's blisswall) and notification daemons (mako, or blissnotify). Bars reserve their space, fullscreen
 windows cover them, and launchers keep the keyboard until they close.
 
 ## Layouts
@@ -169,6 +169,34 @@ Firefox), and the apps you launch most rise to the top.
 - Running `blisslaunch` while it's open closes it, so one key toggles it
 
 Launch counts are kept in `~/.local/state/blisswm/launch-history`.
+
+## The suite: blisswall
+
+`blisswall` draws the wallpaper on every output and remembers the last one
+(`~/.local/state/blisswm/wallpaper`), so the config only needs `exec blisswall`.
+A new wallpaper crossfades in.
+
+```
+blisswall set ~/Pictures/wallpapers/sea.jpg        # fill, the default
+blisswall set ~/Pictures/square.png fit             # fit, center, stretch, tile
+blisswall random                                    # from ~/Pictures/wallpapers
+blisswall random ~/Pictures/other                   # or another folder
+blisswall mode fit                                  # same picture, new layout
+blisswall get
+blisswall pick                                      # the picker (Mod+w)
+```
+
+`blisswall pick` is a small picker in the launcher's style: the wallpapers
+folder as a grid of thumbnails, newest first. Arrows (or hjkl), Page Up/Down,
+Home and End move; Enter or a click sets the wallpaper and the picker stays
+open so you can try another; Escape, q or a click outside closes it. The
+current wallpaper has a small mark. Thumbnails are made on four threads, the
+visible ones first, and cached in `~/.cache/blisswm/wallthumbs`, so after the
+first time it opens complete.
+
+Pictures are read with gdk-pixbuf (JPEG, PNG, WebP, AVIF and HEIF with their
+loaders) and decoded at no more than 4096 pixels a side, so huge upscales
+don't eat memory. Fit and center fill the rest with the theme's background.
 
 ## Logging in
 
