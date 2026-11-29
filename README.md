@@ -3,19 +3,48 @@
 A minimal, fast, dynamic tiling Wayland compositor built on wlroots 0.20.
 Square corners, quiet colours, nothing in the way.
 
-## Build
+## Install
 
-Dependencies (PikaOS / Debian names):
+On Debian/Ubuntu, Arch or Fedora:
 
 ```
-libwlroots-0.20-dev libscenefx-dev libscenefx-0.5 libwayland-dev wayland-protocols libxkbcommon-dev libinput-dev pkgconf
+git clone https://github.com/barknq11/blisswm
+cd blisswm
+./install.sh
 ```
+
+It installs the build dependencies with your package manager, builds wlroots
+0.20 and SceneFX 0.5 from their release tags if your distro doesn't package
+those exact versions, then builds and installs blisswm and the suite to
+`/usr/local` and adds **blisswm** to your login screen. It asks before each
+step that needs sudo (`--yes` skips the questions), and offers the tools the
+suite calls at run time and its two fonts (`--no-fonts` skips them).
+
+wlroots 0.20 needs Wayland 1.24 or newer, so on Debian that means testing or
+unstable (or Ubuntu 25.10 and later); Debian 13 stable is too old.
+
+`sudo make uninstall` removes blisswm again. A wlroots or SceneFX the installer
+built stays in `/usr/local`, with `/etc/ld.so.conf.d/blisswm.conf` pointing the
+system at it.
+
+### By hand
+
+Build dependencies: wlroots 0.20, SceneFX 0.5, wayland, wayland-protocols,
+xkbcommon, libinput, xcb and xcb-icccm, cairo, pango, librsvg, gdk-pixbuf,
+libsystemd (sd-bus), PAM, pkg-config and a C compiler. Then:
 
 ```
 make
+sudo make install
 ```
 
-This builds `blisswm` and `blissctl`.
+This builds `blisswm`, `blissctl` and the suite: `blissbar`, `blissnotify`,
+`blisslaunch`, `blisswall`, `blissshot` and `blisslock`.
+
+At run time the suite uses Xwayland (for X11 apps), `wl-copy` (wl-clipboard),
+`notify-send` (libnotify), `pactl` (PipeWire or PulseAudio), `nmcli`
+(NetworkManager), `ddcutil` (monitor brightness), xdg-desktop-portal-wlr (screen
+sharing) and the fonts JetBrainsMono Nerd Font and Material Symbols Outlined.
 
 ## Run
 
