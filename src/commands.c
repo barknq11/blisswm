@@ -484,6 +484,20 @@ static bool cmd_test_pointer(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* test_keycode CODE press|release|tap: an evdev keycode on the keyboard */
+void input_test_keycode(uint32_t keycode, bool pressed);
+static bool cmd_test_keycode(struct cmd_ctx *ctx) {
+	if (ctx->argc != 3)
+		return fail(ctx, "test_keycode CODE press|release|tap", NULL);
+	uint32_t code = atoi(ctx->argv[1]);
+	const char *a = ctx->argv[2];
+	if (strcmp(a, "release"))
+		input_test_keycode(code, true);
+	if (strcmp(a, "press"))
+		input_test_keycode(code, false);
+	return true;
+}
+
 static bool cmd_test_key(struct cmd_ctx *ctx) {
 	if (ctx->argc != 2)
 		return fail(ctx, "test_key KEYSYM", NULL);
@@ -641,6 +655,7 @@ static const struct {
 #ifdef BLISSWM_TEST
 	{"test_pointer", cmd_test_pointer},
 	{"test_key", cmd_test_key},
+	{"test_keycode", cmd_test_keycode},
 #endif
 	{"center", cmd_center},
 	{"zoom", cmd_zoom},

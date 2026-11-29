@@ -15,6 +15,7 @@
 
 static const char *const categories[] = {
 	"status", "apps", "panel", "devices", "actions", "places", "categories", "legacy",
+	"preferences", "mimetypes",
 };
 static const char *const sizes[] = {
 	"scalable", "symbolic", "22", "24", "16", "32", "48", "64", "128", "256",

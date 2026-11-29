@@ -5,6 +5,7 @@
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -728,7 +729,12 @@ void seat_init(void) {
 	wl_signal_add(&server.kb_group->keyboard.events.key, &server.group_kb.key);
 	wlr_seat_set_keyboard(server.seat, &server.kb_group->keyboard);
 	/* There's always a cursor, even before (or without) a mouse */
+#ifdef BLISSWM_TEST
+	/* Test builds type through test_keycode, so offer a keyboard too */
+	wlr_seat_set_capabilities(server.seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+#else
 	wlr_seat_set_capabilities(server.seat, WL_SEAT_CAPABILITY_POINTER);
+#endif
 	server.request_cursor.notify = request_cursor;
 	wl_signal_add(&server.seat->events.request_set_cursor, &server.request_cursor);
 	server.pointer_focus_change.notify = pointer_focus_change;
@@ -763,6 +769,18 @@ void input_test_pointer(double x, double y, int button, bool pressed) {
 		.state = pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED,
 	};
 	cursor_button(NULL, &event);
+}
+
+/* A key on the keyboard group, as a real keyboard would send it */
+void input_test_keycode(uint32_t keycode, bool pressed) {
+	idle_activity();
+	struct wlr_keyboard_key_event event = {
+		.time_msec = now_msec(),
+		.keycode = keycode,
+		.update_state = true,
+		.state = pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED,
+	};
+	wlr_keyboard_notify_key(&server.kb_group->keyboard, &event);
 }
 #endif
 

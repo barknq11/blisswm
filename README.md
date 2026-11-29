@@ -155,6 +155,21 @@ They slide in from the edge and fade out; the default config starts it.
 dismiss` clears the screen. Clicking an action hands the app an activation
 token, so it can bring its window forward.
 
+## The suite: blisslaunch
+
+`blisslaunch` is the launcher (Mod+d in the default config): a square box with
+a search field over your apps, from every `.desktop` file (Flatpaks too). It
+matches names, descriptions and keywords, letters in order count ("ffx" finds
+Firefox), and the apps you launch most rise to the top.
+
+- `> command` runs a shell command; `blisslaunch --run` opens with the `>`
+- Arithmetic (`12*3+4`, `2^10`, `(1+2)/3`) shows the answer; Enter copies it
+- Up/Down, Tab, Ctrl+n/p pick; Enter launches; Escape, or a click outside, closes
+- Ctrl+Backspace or Ctrl+w deletes a word, Ctrl+u the whole query
+- Running `blisslaunch` while it's open closes it, so one key toggles it
+
+Launch counts are kept in `~/.local/state/blisswm/launch-history`.
+
 ## Logging in
 
 ```

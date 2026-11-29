@@ -24,14 +24,14 @@ GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: blisswm blissctl blissbar blissnotify
+all: blisswm blissctl blissbar blissnotify blisslaunch
 
 # ---- the suite ----
 
-SUITE_PKGS = wayland-client cairo pangocairo libsystemd librsvg-2.0
+SUITE_PKGS = wayland-client cairo pangocairo libsystemd librsvg-2.0 xkbcommon
 SUITE_CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O2 -g -Ibuild/suite \
                $(shell $(PKG_CONFIG) --cflags $(SUITE_PKGS))
-SUITE_LIBS = $(shell $(PKG_CONFIG) --libs $(SUITE_PKGS))
+SUITE_LIBS = $(shell $(PKG_CONFIG) --libs $(SUITE_PKGS)) -lm
 SUITE_COMMON = $(wildcard suite/common/*.c)
 SUITE_COMMON_H = $(wildcard suite/common/*.h)
 
@@ -53,6 +53,13 @@ BLISSNOTIFY_SRCS = $(wildcard suite/blissnotify/*.c)
 blissnotify: $(BLISSNOTIFY_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
              suite/blissnotify/notify.h $(SUITE_COMMON_H) Makefile
 	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSNOTIFY_SRCS) $(SUITE_COMMON) \
+		$(SUITE_PROTO_C) $(SUITE_LIBS)
+
+BLISSLAUNCH_SRCS = $(wildcard suite/blisslaunch/*.c)
+
+blisslaunch: $(BLISSLAUNCH_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
+             suite/blisslaunch/launch.h $(SUITE_COMMON_H) Makefile
+	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSLAUNCH_SRCS) $(SUITE_COMMON) \
 		$(SUITE_PROTO_C) $(SUITE_LIBS)
 
 build/suite/wlr-layer-shell-unstable-v1.xml: protocols/wlr-layer-shell-unstable-v1.xml | build/suite
@@ -96,13 +103,14 @@ build:
 	mkdir -p build
 
 clean:
-	rm -rf build blisswm blissctl blissbar blissnotify
+	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch
 
-install: blisswm blissctl blissbar blissnotify
+install: blisswm blissctl blissbar blissnotify blisslaunch
 	install -Dm755 blisswm $(DESTDIR)$(BINDIR)/blisswm
 	install -Dm755 blissctl $(DESTDIR)$(BINDIR)/blissctl
 	install -Dm755 blissbar $(DESTDIR)$(BINDIR)/blissbar
 	install -Dm755 blissnotify $(DESTDIR)$(BINDIR)/blissnotify
+	install -Dm755 blisslaunch $(DESTDIR)$(BINDIR)/blisslaunch
 	# Written straight to the destination, so `sudo make install` leaves
 	# nothing root-owned in build/
 	install -d $(DESTDIR)$(WAYLAND_SESSIONS_DIR)
@@ -120,6 +128,7 @@ install: blisswm blissctl blissbar blissnotify
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/blisswm $(DESTDIR)$(BINDIR)/blissctl \
 		$(DESTDIR)$(BINDIR)/blissbar $(DESTDIR)$(BINDIR)/blissnotify \
+		$(DESTDIR)$(BINDIR)/blisslaunch \
 		$(DESTDIR)$(BINDIR)/blisswm-session \
 		$(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop \
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf
