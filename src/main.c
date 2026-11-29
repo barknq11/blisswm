@@ -261,6 +261,7 @@ static void cleanup(void) {
 	/* Destroying the backend also destroys outputs and inputs, whose
 	 * handlers still look at the cursor, so it goes first */
 	wlr_backend_destroy(server.backend);
+	input_finish();
 	wlr_xcursor_manager_destroy(server.cursor_mgr);
 	wlr_cursor_destroy(server.cursor);
 	wlr_scene_node_destroy(&server.scene->tree.node);

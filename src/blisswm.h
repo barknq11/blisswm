@@ -183,6 +183,7 @@ struct bliss_pointer {
 struct bliss_keyboard {
 	struct wl_list link;
 	struct wlr_keyboard *wlr_keyboard;
+	bool grouped; /* in server.kb_group, which does its listening */
 	struct wl_listener modifiers;
 	struct wl_listener key;
 	struct wl_listener destroy;
@@ -221,6 +222,9 @@ struct bliss_server {
 	int grab_above_height; /* the upper one's height at grab time */
 
 	struct wlr_seat *seat;
+	/* All keyboards as one: shared modifiers, one keymap */
+	struct wlr_keyboard_group *kb_group;
+	struct bliss_keyboard group_kb;
 	bool locked; /* stays true if the lock client dies before unlocking */
 	struct wlr_session_lock_v1 *lock;
 	struct bliss_layer *exclusive_layer; /* holds the keyboard, e.g. a launcher */
@@ -418,6 +422,7 @@ void layers_destroy_output(struct bliss_output *o);
 /* input.c */
 void input_new(struct wl_listener *listener, void *data);
 void input_apply_config(void);
+void input_finish(void);
 void cursor_init(void);
 void seat_init(void);
 struct bliss_toplevel *toplevel_at(double lx, double ly,

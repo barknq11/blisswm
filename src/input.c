@@ -6,6 +6,7 @@
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
+#include <wlr/types/wlr_keyboard_group.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_primary_selection.h>
@@ -82,8 +83,11 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 
 static void keyboard_destroy(struct wl_listener *listener, void *data) {
 	struct bliss_keyboard *kb = wl_container_of(listener, kb, destroy);
-	wl_list_remove(&kb->modifiers.link);
-	wl_list_remove(&kb->key.link);
+	/* Grouped keyboards leave the group by themselves; only strays listen */
+	if (!kb->grouped) {
+		wl_list_remove(&kb->modifiers.link);
+		wl_list_remove(&kb->key.link);
+	}
 	wl_list_remove(&kb->destroy.link);
 	wl_list_remove(&kb->link);
 	free(kb);
@@ -121,16 +125,25 @@ static void new_keyboard(struct wlr_input_device *device) {
 		return;
 	kb->wlr_keyboard = wlr_keyboard;
 	keyboard_apply_config(kb);
+	kb->destroy.notify = keyboard_destroy;
+	wl_signal_add(&device->events.destroy, &kb->destroy);
+	wl_list_insert(&server.keyboards, &kb->link);
 
+	/* Every keyboard joins one group: many keyboards (gaming ones with
+	 * NKRO, wireless receivers) are several devices, and Super held on one
+	 * has to count for a key pressed on another */
+	if (wlr_keyboard_group_add_keyboard(server.kb_group, wlr_keyboard)) {
+		kb->grouped = true;
+		return;
+	}
+	/* Couldn't join (a keymap of its own): it works on its own */
+	wlr_log(WLR_ERROR, "keyboard %s couldn't join the group; using it alone",
+		device->name ? device->name : "?");
 	kb->modifiers.notify = keyboard_modifiers;
 	wl_signal_add(&wlr_keyboard->events.modifiers, &kb->modifiers);
 	kb->key.notify = keyboard_key;
 	wl_signal_add(&wlr_keyboard->events.key, &kb->key);
-	kb->destroy.notify = keyboard_destroy;
-	wl_signal_add(&device->events.destroy, &kb->destroy);
-
 	wlr_seat_set_keyboard(server.seat, wlr_keyboard);
-	wl_list_insert(&server.keyboards, &kb->link);
 }
 
 static void pointer_apply_config(struct bliss_pointer *p) {
@@ -174,9 +187,17 @@ static void new_pointer(struct wlr_input_device *device) {
 }
 
 void input_apply_config(void) {
+	/* A group needs one keymap: take everyone out, change it, put them back */
 	struct bliss_keyboard *kb;
 	wl_list_for_each(kb, &server.keyboards, link)
+		if (kb->grouped)
+			wlr_keyboard_group_remove_keyboard(server.kb_group, kb->wlr_keyboard);
+	keyboard_apply_config(&server.group_kb);
+	wl_list_for_each(kb, &server.keyboards, link) {
 		keyboard_apply_config(kb);
+		if (kb->grouped)
+			kb->grouped = wlr_keyboard_group_add_keyboard(server.kb_group, kb->wlr_keyboard);
+	}
 	struct bliss_pointer *p;
 	wl_list_for_each(p, &server.pointers, link)
 		pointer_apply_config(p);
@@ -695,6 +716,17 @@ void seat_init(void) {
 	wl_signal_add(&server.backend->events.new_input, &server.new_input);
 
 	server.seat = wlr_seat_create(server.display, "seat0");
+
+	/* The keyboard group every physical keyboard joins; the seat and the
+	 * binds see only it */
+	server.kb_group = wlr_keyboard_group_create();
+	server.group_kb.wlr_keyboard = &server.kb_group->keyboard;
+	keyboard_apply_config(&server.group_kb);
+	server.group_kb.modifiers.notify = keyboard_modifiers;
+	wl_signal_add(&server.kb_group->keyboard.events.modifiers, &server.group_kb.modifiers);
+	server.group_kb.key.notify = keyboard_key;
+	wl_signal_add(&server.kb_group->keyboard.events.key, &server.group_kb.key);
+	wlr_seat_set_keyboard(server.seat, &server.kb_group->keyboard);
 	/* There's always a cursor, even before (or without) a mouse */
 	wlr_seat_set_capabilities(server.seat, WL_SEAT_CAPABILITY_POINTER);
 	server.request_cursor.notify = request_cursor;
@@ -733,3 +765,10 @@ void input_test_pointer(double x, double y, int button, bool pressed) {
 	cursor_button(NULL, &event);
 }
 #endif
+
+/* At exit, after the backend has taken the keyboards out of the group */
+void input_finish(void) {
+	wl_list_remove(&server.group_kb.modifiers.link);
+	wl_list_remove(&server.group_kb.key.link);
+	wlr_keyboard_group_destroy(server.kb_group);
+}
