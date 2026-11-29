@@ -198,6 +198,22 @@ Pictures are read with gdk-pixbuf (JPEG, PNG, WebP, AVIF and HEIF with their
 loaders) and decoded at no more than 4096 pixels a side, so huge upscales
 don't eat memory. Fit and center fill the rest with the theme's background.
 
+## The suite: blissshot
+
+`blissshot` takes screenshots, saves them to `~/Pictures/Screenshots`, copies
+them to the clipboard, and shows a notification with the picture (click it to
+open, or "Show in folder").
+
+- `blissshot` (Print): the screen freezes and dims; drag a box, or click a
+  window to take just that one. Enter takes the whole screen, Escape or a
+  right-click cancels. Because the frame is captured first, menus and tooltips
+  stay as they were while you pick.
+- `blissshot screen` (Shift+Print): the focused output
+- `blissshot window` (Mod+Print): the focused window
+
+It captures with wlr-screencopy itself (no grim or slurp), and needs `wl-copy`
+for the clipboard and `notify-send` for the notification.
+
 ## Logging in
 
 ```
