@@ -346,6 +346,7 @@ int main(int argc, char *argv[]) {
 			"WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE BLISSWM_SOCKET");
 	}
 	config_run_execs();
+	config_theme_apps_start();
 	session_restore();
 	if (startup_cmd)
 		spawn(startup_cmd);

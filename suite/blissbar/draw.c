@@ -9,9 +9,10 @@
 #include "../common/power.h"
 #include "bar.h"
 
-/* Layout: square workspace cells on the left; network, volume, clock and
- * the power button on the right. Everything you can point at lights up
- * under the pointer, and stays lit while the panel it opened is up. */
+/* Layout: square workspace cells on the left; network, volume, the date,
+ * the clock and the power button on the right. Everything you can point at
+ * lights up under the pointer, and stays lit while the panel it opened is
+ * up. */
 
 #define TEXT_FONT "JetBrainsMono Nerd Font 10"
 #define ICON_FONT "Material Symbols Outlined 15"
@@ -68,7 +69,7 @@ static void add_hit(struct bar_output *o, int x, int width, enum module m, int i
 }
 
 static enum panel_id module_panel(enum module m) {
-	return m == MOD_CLOCK ? PANEL_CALENDAR : m == MOD_BELL ? PANEL_HISTORY :
+	return m == MOD_CLOCK || m == MOD_DATE ? PANEL_CALENDAR : m == MOD_BELL ? PANEL_HISTORY :
 		m == MOD_POWER ? PANEL_POWER : PANEL_NONE;
 }
 
@@ -143,10 +144,21 @@ static int draw_clock(struct bar_output *o, cairo_t *cr, int right) {
 	time_t now = time(NULL);
 	struct tm tm;
 	localtime_r(&now, &tm);
-	char buf[64];
-	strftime(buf, sizeof(buf), bar.clock_show_date ? "%a %d %b" : "%H:%M", &tm);
-	return module(o, cr, right, MOD_CLOCK,
-		bar.clock_show_date ? ICON_CALENDAR : ICON_SCHEDULE, buf, bar.theme.text);
+	char buf[16];
+	strftime(buf, sizeof(buf), "%H:%M", &tm);
+	return module(o, cr, right, MOD_CLOCK, ICON_SCHEDULE, buf, bar.theme.text);
+}
+
+/* Its own module, left of the clock: Sat 2026/12/5 */
+static int draw_date(struct bar_output *o, cairo_t *cr, int right) {
+	time_t now = time(NULL);
+	struct tm tm;
+	localtime_r(&now, &tm);
+	char day[8], buf[64];
+	strftime(day, sizeof(day), "%a", &tm);
+	snprintf(buf, sizeof(buf), "%s %d/%d/%d", day, tm.tm_year + 1900, tm.tm_mon + 1,
+		tm.tm_mday);
+	return module(o, cr, right, MOD_DATE, ICON_CALENDAR, buf, bar.theme.text);
 }
 
 static int draw_power(struct bar_output *o, cairo_t *cr, int right) {
@@ -258,6 +270,7 @@ void draw_output(struct bar_output *o, cairo_t *cr) {
 	int right = o->width;
 	right = draw_power(o, cr, right);
 	right = draw_clock(o, cr, right);
+	right = draw_date(o, cr, right);
 	right = draw_volume(o, cr, right);
 	right = draw_brightness(o, cr, right);
 	right = draw_network(o, cr, right);
@@ -314,13 +327,7 @@ void hit_click(enum module m, int index, uint32_t button) {
 			toggle_panel(m);
 		break;
 	case MOD_CLOCK:
-		if (button == RIGHT) {
-			bar.clock_show_date = !bar.clock_show_date;
-			bar_redraw();
-		} else {
-			toggle_panel(m);
-		}
-		break;
+	case MOD_DATE:
 	case MOD_POWER:
 		toggle_panel(m);
 		break;
@@ -362,10 +369,8 @@ void hit_scroll(enum module m, int index, int steps) {
 		break;
 	case MOD_BELL:
 	case MOD_POWER:
-		break;
 	case MOD_CLOCK:
-		bar.clock_show_date = !bar.clock_show_date;
-		bar_redraw();
+	case MOD_DATE:
 		break;
 	case MOD_TRAY:
 		if (index < tray_count)

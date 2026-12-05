@@ -46,8 +46,9 @@ BLISSBAR_SRCS = $(wildcard suite/blissbar/*.c)
 
 blissbar: $(BLISSBAR_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
           suite/blissbar/bar.h $(SUITE_COMMON_H) Makefile
-	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSBAR_SRCS) $(SUITE_COMMON) \
-		$(SUITE_PROTO_C) $(SUITE_LIBS)
+	$(CC) $(SUITE_CFLAGS) $(shell $(PKG_CONFIG) --cflags icu-i18n) $(LDFLAGS) -o $@ \
+		$(BLISSBAR_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_C) $(SUITE_LIBS) \
+		$(shell $(PKG_CONFIG) --libs icu-i18n)
 
 BLISSNOTIFY_SRCS = $(wildcard suite/blissnotify/*.c)
 

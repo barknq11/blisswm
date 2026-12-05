@@ -688,6 +688,8 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		struct bliss_theme *th = &config.theme;
 		sb_puts(sb, "{\"name\":");
 		sb_json_str(sb, th->name);
+		sb_puts(sb, ",\"path\":");
+		sb_json_str(sb, config_theme_path() ? config_theme_path() : "");
 		json_theme_colors(sb, th);
 		sb_printf(sb, ",\"border_width\":%d,\"gaps_inner\":%d,\"gaps_outer\":%d}",
 			config.border, config.gaps_inner, config.gaps_outer);

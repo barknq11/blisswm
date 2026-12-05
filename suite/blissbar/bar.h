@@ -4,6 +4,7 @@
 #include <cairo.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 #include <wayland-client.h>
 
 #include "../common/icon.h"
@@ -22,6 +23,7 @@ enum module {
 	MOD_VOLUME,
 	MOD_BRIGHTNESS,
 	MOD_CLOCK,
+	MOD_DATE,   /* beside the clock; both open the calendar */
 	MOD_TRAY,   /* index = tray item */
 	MOD_LAYOUT, /* keyboard layout */
 	MOD_BELL,   /* notifications: history, do-not-disturb */
@@ -119,7 +121,6 @@ struct bar {
 	bool bright_ok;
 	int brightness; /* percent */
 
-	bool clock_show_date;
 
 	/* Keyboard layouts, from blisswm */
 	char kb_codes[4][8];
@@ -181,7 +182,11 @@ void panel_pointer_button(uint32_t button, uint32_t state);
 void panel_pointer_scroll(int steps);
 
 /* Drawing helpers for panels */
-enum panel_font { PF_TEXT, PF_BOLD, PF_SMALL, PF_TITLE, PF_ICON, PF_ICON_BIG, PF_COUNT };
+enum panel_font {
+	PF_TEXT, PF_BOLD, PF_SMALL, PF_TINY, PF_TITLE, PF_ICON, PF_ICON_BIG,
+	PF_AR, PF_AR_BOLD, PF_AR_SMALL, /* Arabic: the Hijri calendar */
+	PF_COUNT,
+};
 void panel_text_size(cairo_t *cr, enum panel_font f, const char *s, int max_width,
 	int lines, bool markup, int *width, int *height);
 int panel_text(cairo_t *cr, enum panel_font f, const char *s, double x, double y,
@@ -193,6 +198,16 @@ bool panel_inside(double px, double py, double x, double y, double width, double
 
 /* history.c: blissnotify tells us when its history changes */
 void history_changed(void);
+
+/* hijri.c: the Umm al-Qura calendar, through ICU */
+struct hijri {
+	int year, month, day; /* month 1-12 */
+};
+bool hijri_from_time(time_t t, struct hijri *out);
+time_t hijri_to_time(int year, int month, int day);
+const char *hijri_month_name(int month);
+void arabic_number(int n, char *out, size_t len);
+void hijri_finish(void);
 
 /* draw.c */
 void draw_output(struct bar_output *o, cairo_t *cr);

@@ -320,6 +320,7 @@ struct bliss_config {
 	float shadow_color[4];
 	bool animations;
 	bool restore_session;
+	bool theme_apps; /* run `blisstheme apply` when the theme changes */
 	int animation_ms;
 
 	char *theme_name;
@@ -375,6 +376,8 @@ bool config_reload(char **err);
 bool config_set_theme(const char *name, char **err);
 const char *config_path(void);
 bool config_save_theme(const char *name, char **err);
+const char *config_theme_path(void);
+void config_theme_apps_start(void);
 void config_list_themes(struct strbuf *sb);
 void json_theme_colors(struct strbuf *sb, const struct bliss_theme *th);
 

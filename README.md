@@ -31,7 +31,7 @@ system at it.
 
 Build dependencies: wlroots 0.20, SceneFX 0.5, wayland, wayland-protocols,
 xkbcommon, libinput, xcb and xcb-icccm, cairo, pango, librsvg, gdk-pixbuf,
-libsystemd (sd-bus), PAM, pkg-config and a C compiler. Then:
+libsystemd (sd-bus), PAM, ICU (the bar's Hijri calendar), pkg-config and a C compiler. Then:
 
 ```
 make
@@ -127,7 +127,7 @@ nothing per frame; fullscreen windows skip it entirely. Turn it off with
 
 `blissbar` is the blisswm bar: square workspace cells on the left, tray icons,
 the notification bell, the keyboard layout, network, monitor brightness, volume,
-the clock and a power button on the right, in the colours of the current theme (switching
+the date (2026/12/5), the clock and a power button on the right, in the colours of the current theme (switching
 theme recolours it at once). It reserves its own space at the top of every
 output. The default config starts it with `exec blissbar`.
 
@@ -141,7 +141,8 @@ Everything on it answers the pointer:
 | Network | show IP | nm-connection-editor | show IP |
 | Keyboard layout (with two or more) | next layout | | next / previous |
 | Bell | notification history | do-not-disturb | |
-| Clock | calendar | show date | show date |
+| Date | calendar | | |
+| Clock | calendar | | |
 | Power | power menu | | |
 | Tray icon | the app's action (usually show its window); its menu if that's all it has | the app's menu | passed to the app |
 
@@ -149,8 +150,19 @@ The calendar, the history and the power menu open as panels under their
 module, square and in the theme; clicking elsewhere or the module again
 closes them.
 
-- Calendar: weeks from Monday, today in the accent colour; the arrows or the
-  wheel change the month, clicking the title comes back to today
+- Calendar: at the top, today in both calendars at a glance (2026/12/5 and
+  its Hijri date); weeks from Saturday, Friday and Saturday as the weekend,
+  today in the accent colour; the arrows or the wheel change the month,
+  clicking the title or today's strip comes back to this month. The Hijri side is in Arabic: each day has its
+  Hijri date underneath in Arabic digits (the Umm al-Qura calendar, through
+  ICU; where the month starts on a local moon sighting it can differ by a
+  day), and under the title are the Hijri months the month spans; hover a
+  day for its full Hijri date. Islamic holidays are marked, and القادم counts
+  down to the next ones: New Year, Ashura, Mawlid, Isra and Mi'raj,
+  Mid-Sha'ban, Ramadan, Laylat al-Qadr, Eid al-Fitr, Arafah and Eid al-Adha,
+  in days, then hours and minutes on the last day. In Ramadan the first line
+  says which day it is and how many are left. Arabic is drawn in Noto Kufi
+  Arabic.
 - Notification history: what blissnotify closed, newest first. Click one to
   show it again (with its buttons), its cross or a right-click to forget it;
   the header turns do-not-disturb on and off and clears the list. The bell
@@ -181,7 +193,7 @@ your icon theme. Menus that apps describe over dbusmenu (Electron apps like
 Discord, Steam, libappindicator and Qt apps) are drawn by blissbar in the theme:
 square, with submenus opening on hover; clicking anywhere else closes them.
 
-Building it needs `libcairo2-dev libpango1.0-dev librsvg2-dev libsystemd-dev`; icons use Material Symbols Outlined and text
+Building it needs `libcairo2-dev libpango1.0-dev librsvg2-dev libsystemd-dev libicu-dev`; icons use Material Symbols Outlined and text
 JetBrainsMono Nerd Font.
 
 ## The suite: blissnotify
@@ -342,7 +354,7 @@ rule title "Steam*"  { workspace 5 }
 | Section | Settings |
 |---|---|
 | `theme NAME` | everforest (the default) or any theme listed under Themes, or your own |
-| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session` |
+| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session`, `theme_apps` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
@@ -440,6 +452,35 @@ file's first comment line.
 `blissctl theme save NAME` does the same from a script. `blissctl theme NAME`
 switches live. It lasts until you change the `theme` line
 in the config or restart.
+
+### The theme in your apps
+
+The theme reaches your apps too, not only the borders and the suite. At login
+and whenever the theme changes, blisswm runs `blisstheme apply`, which writes
+each app's colours to a file of its own and points the app's config at it
+(once; an import of the Hyprland-era `tide` files is switched over instead):
+
+| Apps | What it writes | Live? |
+|---|---|---|
+| GTK 3 and 4, libadwaita | `~/.config/gtk-{3,4}.0/bliss.css` (libadwaita's named colours), imported from `gtk.css`; dark or light from the theme's background, and `adw-gtk3`/`adw-gtk3-dark` if installed | yes |
+| Qt and KDE (Dolphin, Kate, OBS, VLC, Telegram...) | a KDE colour scheme in `~/.local/share/color-schemes`, applied with `plasma-apply-colorscheme`. A custom KDE accent is dropped (the scheme carries the theme's), and KDE apps' own scheme choice (Dolphin's Settings, Window Color Scheme) is cleared so they follow it | yes, for KDE apps |
+| Flatpak apps (Bazaar, Mission Center...) | allowed to read the GTK and KDE colours (`flatpak override --user`, once) | on restart |
+| Alacritty | `~/.config/alacritty/bliss-colors.toml` | yes |
+| kitty | `~/.config/kitty/bliss.conf` | yes |
+| foot | `~/.config/foot/bliss-colors.ini` | new windows |
+| rofi | `~/.config/rofi/bliss-colors.rasi` and `themes/bliss.rasi` | next time it opens |
+| Luciole (Noctalia's file manager) | `~/.config/luciole/colors.toml`, its Material palette | yes |
+| VS Code (and VSCodium) | `workbench.colorCustomizations` in `settings.json`, and syntax colours from a dark or light theme with the system (your own theme stays the dark one) | yes |
+
+Terminals get 16 colours: a theme's `color0` to `color15` lines if it has
+them (Everforest, Gruvbox and the Catppuccins do), otherwise a palette made
+from its colours. Browsers follow the dark or light setting; Chromium-based
+ones (Chromium, Helium, Brave) take the colours too with their theme set to
+GTK (Settings, Appearance, Theme). The session
+script sets `QT_QPA_PLATFORMTHEME=kde` when KDE's Qt platform theme is
+installed (plasma-integration), so non-KDE Qt apps follow the scheme too.
+`theme_apps off` in `general { }` leaves your apps alone; `blisstheme apply`
+runs it by hand. Like session restore, only a real login does this.
 
 ## Commands and blissctl
 

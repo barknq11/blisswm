@@ -627,13 +627,20 @@ static void handle_signal(int sig) {
 }
 
 static void usage(void) {
-	printf("Usage: blisstheme\n\n"
+	printf("Usage: blisstheme [apply]\n\n"
 		"The theme picker: every theme blisswm can find, drawn in its own colours.\n"
 		"Arrows or the mouse choose, Enter or a click switches to it and saves it\n"
-		"in the config, Escape closes.\n");
+		"in the config, Escape closes.\n\n"
+		"apply   give the current theme to your apps: GTK, Qt/KDE, Alacritty,\n"
+		"        kitty, foot, rofi and VS Code (blisswm runs it when the theme\n"
+		"        changes)\n");
 }
 
+int apply_main(void);
+
 int main(int argc, char **argv) {
+	if (argc == 2 && !strcmp(argv[1], "apply"))
+		return apply_main();
 	if (argc > 1) {
 		usage();
 		return strcmp(argv[1], "-h") && strcmp(argv[1], "--help") ? 1 : 0;

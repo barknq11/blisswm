@@ -487,6 +487,7 @@ static void config_defaults(struct bliss_config *c) {
 		.shadow_color = {0, 0, 0, 0.45f},
 		.animations = true,
 		.restore_session = true,
+		.theme_apps = true,
 		.animation_ms = 180,
 		.theme_name = xstrdup("everforest"),
 		.keyboard = {.repeat_rate = 35, .repeat_delay = 250},
@@ -540,6 +541,8 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 			ok = parse_bool(n, &c->animations, err);
 		else if (!strcmp(k, "restore_session"))
 			ok = parse_bool(n, &c->restore_session, err);
+		else if (!strcmp(k, "theme_apps"))
+			ok = parse_bool(n, &c->theme_apps, err);
 		else if (!strcmp(k, "animation_duration"))
 			ok = parse_int(n, 0, 2000, &c->animation_ms, err);
 		else
@@ -1006,6 +1009,43 @@ static void watch_theme(void) {
 	free(copy);
 }
 
+/* The theme reaches your apps too: GTK, Qt/KDE, terminals, rofi, VS Code.
+ * `blisstheme apply` writes their colour files; it runs at login and
+ * whenever the theme or its file changes. Only for a real login, like the
+ * session file: a nested or headless blisswm mustn't restyle your desktop.
+ * BLISSWM_THEME_APPS=1 turns it on anywhere (for tests). */
+static char applied_theme[128];
+static bool theme_apps_ready; /* the IPC socket is up: the tool can ask us */
+
+static void theme_apps_changed(void) {
+	if (!theme_apps_ready || !config.theme_apps ||
+			(!server.session && !getenv("BLISSWM_THEME_APPS")))
+		return;
+	struct stat st = {0};
+	if (theme_path)
+		stat(theme_path, &st);
+	char sig[128];
+	snprintf(sig, sizeof(sig), "%s:%lld:%02x%02x%02x%02x%02x%02x", config.theme.name,
+		(long long)st.st_mtime,
+		(int)(config.theme.bg[0] * 255), (int)(config.theme.bg[1] * 255),
+		(int)(config.theme.bg[2] * 255), (int)(config.theme.accent[0] * 255),
+		(int)(config.theme.accent[1] * 255), (int)(config.theme.accent[2] * 255));
+	if (!strcmp(sig, applied_theme))
+		return;
+	snprintf(applied_theme, sizeof(applied_theme), "%s", sig);
+	spawn("blisstheme apply");
+}
+
+/* After startup: the first theme goes to the apps now */
+void config_theme_apps_start(void) {
+	theme_apps_ready = true;
+	theme_apps_changed();
+}
+
+const char *config_theme_path(void) {
+	return theme_path;
+}
+
 /* Swap in a freshly loaded config and push it out to everything */
 static void config_apply(struct bliss_config *next, char *next_theme_path) {
 	struct bliss_config old = config;
@@ -1029,6 +1069,7 @@ static void config_apply(struct bliss_config *next, char *next_theme_path) {
 	input_apply_config();
 	outputs_apply_config();
 	arrange_all();
+	theme_apps_changed();
 }
 
 bool config_reload(char **err) {

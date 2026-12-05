@@ -687,6 +687,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	osd_finish();
+	hijri_finish();
 	struct bar_output *o, *tmp;
 	wl_list_for_each_safe(o, tmp, &bar.outputs, link)
 		output_destroy(o);

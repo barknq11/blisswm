@@ -13,6 +13,14 @@ export ELECTRON_OZONE_PLATFORM_HINT=auto
 export MOZ_ENABLE_WAYLAND=1
 # Square corners: let blisswm draw borders instead of Qt
 export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+# Qt apps follow the KDE colour scheme `blisstheme apply` writes, outside
+# Plasma too, when KDE's platform theme is installed (plasma-integration)
+if [ -z "$QT_QPA_PLATFORMTHEME" ]; then
+	for f in /usr/lib*/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme* \
+			/usr/lib*/*/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme*; do
+		[ -e "$f" ] && export QT_QPA_PLATFORMTHEME=kde && break
+	done
+fi
 
 # NVIDIA: GBM buffers, GLX through the NVIDIA vendor library, and VA-API
 # hardware video decoding (nvidia-vaapi-driver) for browsers

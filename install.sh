@@ -98,34 +98,34 @@ debian)
 		libxcb-xfixes0-dev libxcb-render0-dev libxcb-ewmh-dev libxcb-xinput-dev libxcb-dri3-dev
 		libxcb-present-dev libxcb-shm0-dev libxcb-errors-dev
 		libcairo2-dev libpango1.0-dev librsvg2-dev libgdk-pixbuf-2.0-dev libsystemd-dev
-		libpam0g-dev"
+		libpam0g-dev libicu-dev"
 	WLROOTS_PKGS="libwlroots-0.20-dev"
 	SCENEFX_PKGS="libscenefx-dev libscenefx-0.5"
 	RUNTIME="xwayland seatd wl-clipboard libnotify-bin pulseaudio-utils ddcutil network-manager
 		xdg-desktop-portal-wlr xdg-desktop-portal-gtk rofi alacritty"
-	FONT_PKGS=""
+	FONT_PKGS="fonts-noto-core"
 	;;
 arch)
 	BUILD="base-devel git pkgconf meson ninja cmake wayland wayland-protocols libxkbcommon
 		libinput pixman libdrm mesa seatd hwdata libdisplay-info lcms2 libxcb xcb-util-wm
-		xcb-util-errors cairo pango librsvg gdk-pixbuf2 systemd-libs pam"
+		xcb-util-errors cairo pango librsvg gdk-pixbuf2 systemd-libs pam icu"
 	WLROOTS_PKGS="wlroots0.20"
 	SCENEFX_PKGS="scenefx0.5 scenefx"
 	RUNTIME="xorg-xwayland wl-clipboard libnotify libpulse ddcutil networkmanager
 		xdg-desktop-portal-wlr xdg-desktop-portal-gtk rofi alacritty"
-	FONT_PKGS="ttf-jetbrains-mono-nerd"
+	FONT_PKGS="ttf-jetbrains-mono-nerd noto-fonts"
 	;;
 fedora)
 	BUILD="gcc make git pkgconf-pkg-config meson ninja-build cmake wayland-devel
 		wayland-protocols-devel libxkbcommon-devel libinput-devel pixman-devel libdrm-devel
 		mesa-libgbm-devel mesa-libEGL-devel mesa-libGLES-devel libseat-devel hwdata
 		libdisplay-info-devel lcms2-devel libxcb-devel xcb-util-wm-devel xcb-util-errors-devel
-		cairo-devel pango-devel librsvg2-devel gdk-pixbuf2-devel systemd-devel pam-devel"
+		cairo-devel pango-devel librsvg2-devel gdk-pixbuf2-devel systemd-devel pam-devel libicu-devel"
 	WLROOTS_PKGS="wlroots0.20-devel wlroots-devel"
 	SCENEFX_PKGS="scenefx0.5-devel scenefx-devel"
 	RUNTIME="xorg-x11-server-Xwayland wl-clipboard libnotify pulseaudio-utils ddcutil
 		NetworkManager xdg-desktop-portal-wlr xdg-desktop-portal-gtk rofi alacritty"
-	FONT_PKGS=""
+	FONT_PKGS="google-noto-kufi-arabic-fonts"
 	;;
 esac
 
