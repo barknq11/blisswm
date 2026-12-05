@@ -1,0 +1,9 @@
+# Emerald
+# Near-black with a green accent
+bg       #0f1113
+surface  #171a1d
+border   #2a2f34
+accent   #4ade80
+text     #e8eaed
+muted    #8b9198
+urgent   #f87171

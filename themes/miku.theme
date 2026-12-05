@@ -1,0 +1,9 @@
+# Miku
+# Deep teal with a teal accent and pink alerts
+bg       #0b191b
+surface  #102325
+border   #1f3a3d
+accent   #39c5bb
+text     #e3f4f2
+muted    #7fa8a5
+urgent   #e85d9c

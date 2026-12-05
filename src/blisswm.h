@@ -125,6 +125,7 @@ struct bliss_toplevel {
 	struct wlr_box float_geom;
 	bool float_set;                    /* placed by you since it opened */
 	int natural_width, natural_height; /* what it asked for, borders included */
+	bool fullscreen_by_size; /* an X11 window sized like its monitor */
 	uint32_t id; /* stable id for IPC */
 	struct bliss_output *output;
 	int workspace;
@@ -318,6 +319,7 @@ struct bliss_config {
 	int shadow_blur;
 	float shadow_color[4];
 	bool animations;
+	bool restore_session;
 	int animation_ms;
 
 	char *theme_name;
@@ -372,6 +374,9 @@ void config_finish(void);
 bool config_reload(char **err);
 bool config_set_theme(const char *name, char **err);
 const char *config_path(void);
+bool config_save_theme(const char *name, char **err);
+void config_list_themes(struct strbuf *sb);
+void json_theme_colors(struct strbuf *sb, const struct bliss_theme *th);
 
 /* ipc.c */
 void ipc_init(const char *wayland_socket);
@@ -415,6 +420,7 @@ void toplevel_close(struct bliss_toplevel *t);
 bool toplevel_wants_floating(struct bliss_toplevel *t);
 bool toplevel_is_transient(struct bliss_toplevel *t);
 bool toplevel_wants_fullscreen(struct bliss_toplevel *t);
+bool toplevel_covers_output(struct bliss_toplevel *t, int width, int height);
 
 /* xwayland.c */
 void xwayland_init(void);
@@ -485,6 +491,13 @@ void effects_layer_update(struct bliss_layer *l);
 
 /* floatmem.c: where floating windows go, remembered per app */
 void float_place(struct bliss_toplevel *t);
+
+/* session.c */
+void session_save(void);
+void session_changed(void);
+void session_finish(void);
+void session_restore(void);
+bool session_place(struct bliss_toplevel *t);
 void float_place_new(struct bliss_toplevel *t);
 void float_remember(struct bliss_toplevel *t);
 

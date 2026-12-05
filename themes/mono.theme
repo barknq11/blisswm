@@ -1,0 +1,9 @@
+# Mono
+# Greys only, white accent
+bg       #121212
+surface  #1a1a1a
+border   #2e2e2e
+accent   #f2f2f2
+text     #ededed
+muted    #8c8c8c
+urgent   #e06c6c

@@ -24,7 +24,7 @@ GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock
+all: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme
 
 # ---- the suite ----
 
@@ -75,6 +75,13 @@ BLISSSHOT_SRCS = $(wildcard suite/blissshot/*.c)
 blissshot: $(BLISSSHOT_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
            $(SUITE_COMMON_H) Makefile
 	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSSHOT_SRCS) $(SUITE_COMMON) \
+		$(SUITE_PROTO_C) $(SUITE_LIBS)
+
+BLISSTHEME_SRCS = $(wildcard suite/blisstheme/*.c)
+
+blisstheme: $(BLISSTHEME_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
+            $(SUITE_COMMON_H) Makefile
+	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSTHEME_SRCS) $(SUITE_COMMON) \
 		$(SUITE_PROTO_C) $(SUITE_LIBS)
 
 BLISSLOCK_SRCS = $(wildcard suite/blisslock/*.c)
@@ -129,9 +136,9 @@ build:
 	mkdir -p build
 
 clean:
-	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock
+	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme
 
-install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock
+install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme
 	install -Dm755 blisswm $(DESTDIR)$(BINDIR)/blisswm
 	install -Dm755 blissctl $(DESTDIR)$(BINDIR)/blissctl
 	install -Dm755 blissbar $(DESTDIR)$(BINDIR)/blissbar
@@ -140,6 +147,7 @@ install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot b
 	install -Dm755 blisswall $(DESTDIR)$(BINDIR)/blisswall
 	install -Dm755 blissshot $(DESTDIR)$(BINDIR)/blissshot
 	install -Dm755 blisslock $(DESTDIR)$(BINDIR)/blisslock
+	install -Dm755 blisstheme $(DESTDIR)$(BINDIR)/blisstheme
 	# PAM looks in /etc/pam.d whatever the prefix
 	install -Dm644 config/blisslock.pam $(DESTDIR)/etc/pam.d/blisslock
 	# Written straight to the destination, so `sudo make install` leaves
@@ -152,6 +160,8 @@ install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot b
 	install -Dm644 config/blisswm.conf $(DESTDIR)$(PREFIX)/share/blisswm/blisswm.conf
 	install -Dm644 config/blisswm-portals.conf \
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf
+	# Themes dropped from the repo don't linger from an older install
+	rm -rf $(DESTDIR)$(PREFIX)/share/blisswm/themes
 	for t in themes/*.theme; do \
 		install -Dm644 $$t $(DESTDIR)$(PREFIX)/share/blisswm/$$t; \
 	done
@@ -160,7 +170,7 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/blisswm $(DESTDIR)$(BINDIR)/blissctl \
 		$(DESTDIR)$(BINDIR)/blissbar $(DESTDIR)$(BINDIR)/blissnotify \
 		$(DESTDIR)$(BINDIR)/blisslaunch $(DESTDIR)$(BINDIR)/blisswall $(DESTDIR)$(BINDIR)/blissshot \
-		$(DESTDIR)$(BINDIR)/blisslock $(DESTDIR)/etc/pam.d/blisslock \
+		$(DESTDIR)$(BINDIR)/blisslock $(DESTDIR)$(BINDIR)/blisstheme $(DESTDIR)/etc/pam.d/blisslock \
 		$(DESTDIR)$(BINDIR)/blisswm-session \
 		$(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop \
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf

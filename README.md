@@ -39,7 +39,7 @@ sudo make install
 ```
 
 This builds `blisswm`, `blissctl` and the suite: `blissbar`, `blissnotify`,
-`blisslaunch`, `blisswall`, `blissshot` and `blisslock`.
+`blisslaunch`, `blisswall`, `blissshot`, `blisslock` and `blisstheme`.
 
 At run time the suite uses Xwayland (for X11 apps), `wl-copy` (wl-clipboard),
 `notify-send` (libnotify), `pactl` (PipeWire or PulseAudio), `nmcli`
@@ -341,8 +341,8 @@ rule title "Steam*"  { workspace 5 }
 
 | Section | Settings |
 |---|---|
-| `theme NAME` | everforest (the default), gruvbox, catppuccin, or your own |
-| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration` |
+| `theme NAME` | everforest (the default) or any theme listed under Themes, or your own |
+| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
@@ -350,6 +350,21 @@ rule title "Steam*"  { workspace 5 }
 | `rule app_id\|title PATTERN { }` | `float`, `fullscreen`, `workspace`, `tearing`. Patterns are shell globs |
 | `output NAME { }` | `mode`, `position`, `scale`, `transform`, `adaptive_sync`. `*` is every output |
 | `exec COMMAND` | Run once at startup |
+
+### Sessions
+
+Log out with windows open and they come back when you log in: each app is
+started again and its windows return to their workspaces, floating where
+you left them or fullscreen. Apps can't outlive the compositor, so it's
+the app that restores its own content (a browser's tabs, a chat's
+channel). The command comes from the app's `.desktop` file, or else from
+the process that owned the window. Games, the suite, dialogs and anything an
+`exec` line already starts are left out. It's saved a couple of seconds after
+any window opens, closes or moves, and again when you log out, so even a
+crash leaves the last state. What's saved is in
+`~/.local/state/blisswm/session` until the next login reads it;
+`restore_session off` in `general { }` turns it off. Only a real login
+saves and restores: a nested or headless blisswm leaves it alone.
 
 ### Monitors
 
@@ -390,11 +405,40 @@ muted    #928374
 urgent   #cc241d
 ```
 
+Built in:
+
+| Theme | Look |
+|---|---|
+| `everforest` | Soft green-grey, the default |
+| `gruvbox` | Warm retro browns with a yellow accent |
+| `catppuccin` | Catppuccin Mocha, lavender on dark blue |
+| `catppuccin-macchiato` | Catppuccin Macchiato, a lighter blue-grey |
+| `catppuccin-frappe` | Catppuccin Frappé, the lightest of the dark ones |
+| `emerald` | Near-black with a green accent |
+| `matt` | Warm charcoal with an orange accent |
+| `violet` | Blue-black with a lavender accent |
+| `ice` | Cold navy-black with a cyan accent |
+| `ember` | Brown-black with a glowing orange accent |
+| `mono` | Greys only, white accent |
+| `oled` | True black, white accent |
+| `miku` | Deep teal, teal accent, pink alerts |
+| `nier` | Olive-grey and parchment, after NieR: Automata's menus |
+| `light` | Warm off-white with a rust accent |
+
 Themes are looked up in `~/.config/blisswm/themes/NAME.theme`, then the
 `themes/` folder next to the binary, then `/usr/local/share/blisswm/themes/`.
 Inactive borders use `border`, the focused border uses `accent`.
 
-`blissctl theme NAME` switches live. It lasts until you change the `theme` line
+`blisstheme` (Mod+Shift+t) is the picker: every theme it can find, each tile
+a small desktop drawn in that theme's colours, yours first. Arrows (or hjkl)
+or the mouse choose; Enter or a click switches to it and writes it into the
+config's `theme` line (comments and all, or a new line at the top), so it
+stays. Everything recolours at once, the picker too, and it stays open so you
+can try another; Escape, q or a click outside closes it. A theme's title is its
+file's first comment line.
+
+`blissctl theme save NAME` does the same from a script. `blissctl theme NAME`
+switches live. It lasts until you change the `theme` line
 in the config or restart.
 
 ## Commands and blissctl
@@ -417,8 +461,10 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 | `workspace N\|next\|prev\|back`, `move_to_workspace N [follow]` | Ten workspaces. `back` returns to the previous one; `follow` goes along with the window |
 | `overview` | Show or hide the overview |
 | `dpms on\|off\|toggle` | Turn the monitors off or on (any key or mouse movement also wakes them) |
-| `theme NAME`, `reload`, `quit` | |
-| `get windows\|focused\|workspaces\|outputs\|theme\|version` | Query state as JSON |
+| `session save` | Write down the open windows now, as a logout does (see Sessions) |
+| `theme NAME`, `theme save NAME` | Switch theme until the config changes; `save` also writes it into the config |
+| `reload`, `quit` | |
+| `get windows\|focused\|workspaces\|outputs\|keyboard\|theme\|themes\|version` | Query state as JSON (`themes`: every theme the picker can show) |
 
 ```
 blissctl workspace 3

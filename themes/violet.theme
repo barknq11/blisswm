@@ -1,0 +1,9 @@
+# Violet
+# Blue-black with a lavender accent
+bg       #111018
+surface  #191823
+border   #2d2a3c
+accent   #a78bfa
+text     #ebe8f5
+muted    #918ca8
+urgent   #f87191

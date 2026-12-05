@@ -75,6 +75,25 @@ static void x11_request_configure(struct wl_listener *listener, void *data) {
 			wlr_scene_node_set_position(&t->scene->node, ev->x, ev->y);
 		return;
 	}
+	if (!t->fullscreen && toplevel_covers_output(t, ev->width, ev->height)) {
+		/* Went borderless after it opened */
+		t->fullscreen_by_size = true;
+		toplevel_set_fullscreen(t, true);
+		return;
+	}
+	if (t->fullscreen && t->fullscreen_by_size &&
+			!toplevel_covers_output(t, ev->width, ev->height)) {
+		/* And back to a window: float it at the size it asked for */
+		t->fullscreen_by_size = false;
+		int bw = config.border;
+		t->float_geom = (struct wlr_box){ev->x - bw, ev->y - bw,
+			ev->width + 2 * bw, ev->height + 2 * bw};
+		toplevel_set_fullscreen(t, false);
+		if (!t->floating)
+			toplevel_set_floating(t, true);
+		toplevel_resize(t, t->float_geom);
+		return;
+	}
 	if (t->floating && !t->fullscreen) {
 		int bw = config.border;
 		t->float_geom = (struct wlr_box){ev->x - bw, ev->y - bw,
@@ -93,8 +112,10 @@ static void x11_request_activate(struct wl_listener *listener, void *data) {
 
 static void x11_request_fullscreen(struct wl_listener *listener, void *data) {
 	struct bliss_toplevel *t = wl_container_of(listener, t, request_fullscreen);
-	if (t->mapped && !t->unmanaged)
+	if (t->mapped && !t->unmanaged) {
+		t->fullscreen_by_size = false;
 		toplevel_set_fullscreen(t, t->xwayland->fullscreen);
+	}
 }
 
 static void x11_request_move(struct wl_listener *listener, void *data) {

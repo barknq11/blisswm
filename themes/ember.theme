@@ -1,0 +1,9 @@
+# Ember
+# Brown-black with a glowing orange accent
+bg       #17110e
+surface  #201814
+border   #3a2c24
+accent   #ff9a5c
+text     #f1e6dc
+muted    #a39183
+urgent   #f05d4f

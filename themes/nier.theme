@@ -1,0 +1,9 @@
+# NieR: Automata
+# Olive-grey with the menus' parchment
+bg       #2f2d27
+surface  #383630
+border   #57534a
+accent   #d1cdb7
+text     #dad4bb
+muted    #9f9984
+urgent   #c9665a

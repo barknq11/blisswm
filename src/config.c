@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fnmatch.h>
 #include <libgen.h>
@@ -485,6 +486,7 @@ static void config_defaults(struct bliss_config *c) {
 		.shadow_blur = 14,
 		.shadow_color = {0, 0, 0, 0.45f},
 		.animations = true,
+		.restore_session = true,
 		.animation_ms = 180,
 		.theme_name = xstrdup("everforest"),
 		.keyboard = {.repeat_rate = 35, .repeat_delay = 250},
@@ -536,6 +538,8 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 			ok = parse_color(n, c->shadow_color, err);
 		else if (!strcmp(k, "animations"))
 			ok = parse_bool(n, &c->animations, err);
+		else if (!strcmp(k, "restore_session"))
+			ok = parse_bool(n, &c->restore_session, err);
 		else if (!strcmp(k, "animation_duration"))
 			ok = parse_int(n, 0, 2000, &c->animation_ms, err);
 		else
@@ -1069,6 +1073,163 @@ bool config_set_theme(const char *name, char **err) {
 	free(prev);
 	free(prev_base);
 	return true;
+}
+
+/* The picker's choice, for good: the config's `theme` line becomes NAME
+ * (added at the top if there's none). Without a config file yet, it starts
+ * from the built-in one, so your binds don't go missing. Saving reloads. */
+bool config_save_theme(const char *name, char **err) {
+	struct bliss_theme probe;
+	char *probe_path = NULL;
+	if (strchr(name, '/') || strchr(name, '\n') || strchr(name, ' ') ||
+			!load_theme(name, &probe, &probe_path, err)) {
+		if (!*err) {
+			struct strbuf sb = {0};
+			sb_printf(&sb, "theme '%s' not found", name);
+			*err = sb.data;
+		}
+		return false;
+	}
+	free(probe_path);
+
+	char *src = NULL;
+	if (access(conf_path, F_OK) == 0 && !(src = read_file(conf_path, err)))
+		return false;
+	const char *in = src ? src : default_config;
+
+	/* Replace the first top-level `theme` line, keeping its indent and any
+	 * comment after it */
+	struct strbuf out = {0};
+	bool replaced = false;
+	int depth = 0;
+	for (const char *line = in; *line;) {
+		const char *end = strchr(line, '\n');
+		size_t len = end ? (size_t)(end - line + 1) : strlen(line);
+		const char *p = line;
+		while (p < line + len && (*p == ' ' || *p == '\t'))
+			p++;
+		bool is_theme = !replaced && depth == 0 && !strncmp(p, "theme", 5) &&
+			(p[5] == ' ' || p[5] == '\t');
+		if (is_theme) {
+			const char *hash = memchr(p, '#', line + len - p);
+			sb_printf(&out, "%.*stheme %s", (int)(p - line), line, name);
+			if (hash)
+				sb_printf(&out, " %.*s", (int)(line + len - hash - (end ? 1 : 0)), hash);
+			sb_puts(&out, "\n");
+			replaced = true;
+		} else {
+			sb_printf(&out, "%.*s", (int)len, line);
+		}
+		/* Track blocks so a `theme` inside one is never touched */
+		for (const char *q = line; q < line + len && *q != '#'; q++)
+			depth += *q == '{' ? 1 : *q == '}' ? -1 : 0;
+		line += len;
+	}
+	if (!replaced) {
+		struct strbuf top = {0};
+		sb_printf(&top, "theme %s\n%s", name, out.data ? out.data : "");
+		sb_free(&out);
+		out = top;
+	}
+
+	char *tmp_path = NULL;
+	struct strbuf tp = {0};
+	sb_printf(&tp, "%s.tmp", conf_path);
+	tmp_path = tp.data;
+	FILE *f = fopen(tmp_path, "w");
+	bool ok = f && fputs(out.data, f) >= 0;
+	if (f && fclose(f) != 0)
+		ok = false;
+	if (ok && rename(tmp_path, conf_path) != 0)
+		ok = false;
+	if (!ok) {
+		struct strbuf sb = {0};
+		sb_printf(&sb, "couldn't write %s: %s", conf_path, strerror(errno));
+		*err = sb.data;
+		unlink(tmp_path);
+	}
+	free(tmp_path);
+	sb_free(&out);
+	free(src);
+	if (!ok)
+		return false;
+	/* Now the config says it; a live override would only get in the way */
+	free(theme_override);
+	free(theme_override_base);
+	theme_override = theme_override_base = NULL;
+	return config_reload(err);
+}
+
+/* Every theme there is, for the picker: the user's first, so one of yours
+ * with a built-in's name is the one listed. Title from its first comment. */
+void config_list_themes(struct strbuf *sb) {
+	char exe[PATH_MAX];
+	ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+	exe[n > 0 ? n : 0] = '\0';
+	char *dir = config_dir();
+	const char *bases[] = {dir, n > 0 ? dirname(exe) : NULL, BLISSWM_DATADIR};
+
+	char **seen = NULL;
+	size_t nseen = 0;
+	sb_puts(sb, "[");
+	for (size_t b = 0; b < LENGTH(bases); b++) {
+		if (!bases[b])
+			continue;
+		struct strbuf path = {0};
+		sb_printf(&path, "%s/themes", bases[b]);
+		struct dirent **list = NULL;
+		int count = scandir(path.data, &list, NULL, alphasort);
+		for (int i = 0; i < count; i++) {
+			const char *file = list[i]->d_name;
+			size_t len = strlen(file);
+			bool dup = false;
+			if (len > 6 && !strcmp(file + len - 6, ".theme")) {
+				char name[64];
+				snprintf(name, sizeof(name), "%.*s", (int)(len - 6), file);
+				for (size_t s = 0; s < nseen; s++)
+					dup |= !strcmp(seen[s], name);
+				struct bliss_theme th;
+				char *tpath = NULL, *err = NULL;
+				if (!dup && load_theme(name, &th, &tpath, &err)) {
+					seen = realloc(seen, (nseen + 1) * sizeof(*seen));
+					if (!seen)
+						abort();
+					seen[nseen++] = xstrdup(name);
+					/* Title: the first line, when it's a comment */
+					char title[128] = "";
+					FILE *f = fopen(tpath, "r");
+					if (f && fgets(title, sizeof(title), f) && title[0] == '#') {
+						title[strcspn(title, "\n")] = '\0';
+						memmove(title, title + 1 + (title[1] == ' '), strlen(title) + 1);
+					} else {
+						snprintf(title, sizeof(title), "%s", name);
+					}
+					if (f)
+						fclose(f);
+					if (nseen > 1)
+						sb_puts(sb, ",");
+					sb_puts(sb, "{\"name\":");
+					sb_json_str(sb, name);
+					sb_puts(sb, ",\"title\":");
+					sb_json_str(sb, title);
+					sb_printf(sb, ",\"current\":%s,\"mine\":%s",
+						!strcmp(name, config.theme.name) ? "true" : "false", b == 0 ? "true" : "false");
+					json_theme_colors(sb, &th);
+					sb_puts(sb, "}");
+					free(tpath);
+				}
+				free(err);
+			}
+			free(list[i]);
+		}
+		free(list);
+		sb_free(&path);
+	}
+	sb_puts(sb, "]");
+	for (size_t s = 0; s < nseen; s++)
+		free(seen[s]);
+	free(seen);
+	free(dir);
 }
 
 static int reload_timer_fired(void *data) {

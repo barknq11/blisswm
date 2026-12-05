@@ -346,6 +346,7 @@ int main(int argc, char *argv[]) {
 			"WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE BLISSWM_SOCKET");
 	}
 	config_run_execs();
+	session_restore();
 	if (startup_cmd)
 		spawn(startup_cmd);
 
@@ -353,6 +354,9 @@ int main(int argc, char *argv[]) {
 		server.nested ? " (nested, mod = Alt)" : "");
 	wl_display_run(server.display);
 
+	/* Before the apps go: what's open, for the next login */
+	session_save();
+	session_finish();
 	cleanup();
 	return 0;
 }

@@ -54,7 +54,20 @@ void toplevel_close(struct bliss_toplevel *t) {
 }
 
 bool toplevel_wants_fullscreen(struct bliss_toplevel *t) {
-	return t->x11 ? t->xwayland->fullscreen : t->xdg->requested.fullscreen;
+	if (!t->x11)
+		return t->xdg->requested.fullscreen;
+	if (t->xwayland->fullscreen)
+		return true;
+	t->fullscreen_by_size = toplevel_covers_output(t, t->xwayland->width, t->xwayland->height);
+	return t->fullscreen_by_size;
+}
+
+/* Windows games' borderless fullscreen: an X11 window as big as its
+ * monitor, which Wine often doesn't mark fullscreen. Fitting one under the
+ * bar shrinks it below its fixed size and can stall the game's swapchain. */
+bool toplevel_covers_output(struct bliss_toplevel *t, int width, int height) {
+	return t->x11 && t->output && !toplevel_is_transient(t) &&
+		width >= t->output->box.width && height >= t->output->box.height;
 }
 
 /* A dialog or other window that belongs to another */

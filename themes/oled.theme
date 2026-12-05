@@ -1,0 +1,9 @@
+# OLED
+# True black, white accent
+bg       #000000
+surface  #0a0a0a
+border   #222222
+accent   #ffffff
+text     #f0f0f0
+muted    #858585
+urgent   #ff5f5f

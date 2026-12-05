@@ -272,11 +272,13 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 	/* Rules get the last word over what the client asked for */
 	t->floating = toplevel_wants_floating(t);
 	t->fullscreen = toplevel_wants_fullscreen(t);
+	/* Coming back from the last session: where it was then */
+	bool restored = session_place(t);
 	apply_rules(t);
 	bool floating = t->floating, fullscreen = t->fullscreen;
 	t->floating = t->fullscreen = false;
 	/* Opening floating: where you last left this app, if anywhere */
-	if (floating)
+	if (floating && !restored)
 		float_place_new(t);
 	if (floating)
 		toplevel_set_floating(t, true);

@@ -375,8 +375,10 @@ static bool cmd_fullscreen(struct cmd_ctx *ctx) {
 	bool on;
 	if (!parse_switch(ctx, t && t->fullscreen, &on))
 		return false;
-	if (t && t->fullscreen != on)
+	if (t && t->fullscreen != on) {
+		t->fullscreen_by_size = false; /* yours now */
 		toplevel_set_fullscreen(t, on);
+	}
 	return true;
 }
 
@@ -446,11 +448,13 @@ static bool cmd_reload(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* theme NAME: until the config changes; theme save NAME: into the config */
 static bool cmd_theme(struct cmd_ctx *ctx) {
-	if (ctx->argc != 2)
-		return fail(ctx, "theme wants a name, like gruvbox", NULL);
+	bool save = ctx->argc == 3 && !strcmp(ctx->argv[1], "save");
+	if (ctx->argc != 2 && !save)
+		return fail(ctx, "theme wants a name, like gruvbox, or save and a name", NULL);
 	char *err = NULL;
-	if (!config_set_theme(ctx->argv[1], &err)) {
+	if (!(save ? config_save_theme(ctx->argv[2], &err) : config_set_theme(ctx->argv[1], &err))) {
 		sb_puts(ctx->error, err);
 		free(err);
 		return false;
@@ -466,6 +470,17 @@ static bool cmd_dpms(struct cmd_ctx *ctx) {
 	struct bliss_output *o;
 	wl_list_for_each(o, &server.outputs, link)
 		output_set_power(o, !strcmp(a, "toggle") ? !o->powered : !strcmp(a, "on"));
+	return true;
+}
+
+/* session save: write down what's open now, as a logout would */
+static bool cmd_session(struct cmd_ctx *ctx) {
+	const char *a = ctx->argc == 2 ? ctx->argv[1] : "";
+	if (strcmp(a, "save"))
+		return fail(ctx, "session wants save", NULL);
+	if (!config.restore_session)
+		return fail(ctx, "restore_session is off", NULL);
+	session_save();
 	return true;
 }
 
@@ -584,8 +599,19 @@ void json_workspace(struct strbuf *sb, struct bliss_output *o, int ws) {
 }
 
 static void json_color(struct strbuf *sb, const char *key, const float c[4]) {
-	sb_printf(sb, "\"%s\":\"#%02x%02x%02x\"", key,
+	sb_printf(sb, ",\"%s\":\"#%02x%02x%02x\"", key,
 		(int)(c[0] * 255 + 0.5f), (int)(c[1] * 255 + 0.5f), (int)(c[2] * 255 + 0.5f));
+}
+
+/* The seven roles, each as ,"role":"#rrggbb" */
+void json_theme_colors(struct strbuf *sb, const struct bliss_theme *th) {
+	json_color(sb, "bg", th->bg);
+	json_color(sb, "surface", th->surface);
+	json_color(sb, "border", th->border);
+	json_color(sb, "accent", th->accent);
+	json_color(sb, "text", th->text);
+	json_color(sb, "muted", th->muted);
+	json_color(sb, "urgent", th->urgent);
 }
 
 static bool cmd_get(struct cmd_ctx *ctx) {
@@ -662,22 +688,11 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		struct bliss_theme *th = &config.theme;
 		sb_puts(sb, "{\"name\":");
 		sb_json_str(sb, th->name);
-		sb_puts(sb, ",");
-		json_color(sb, "bg", th->bg);
-		sb_puts(sb, ",");
-		json_color(sb, "surface", th->surface);
-		sb_puts(sb, ",");
-		json_color(sb, "border", th->border);
-		sb_puts(sb, ",");
-		json_color(sb, "accent", th->accent);
-		sb_puts(sb, ",");
-		json_color(sb, "text", th->text);
-		sb_puts(sb, ",");
-		json_color(sb, "muted", th->muted);
-		sb_puts(sb, ",");
-		json_color(sb, "urgent", th->urgent);
+		json_theme_colors(sb, th);
 		sb_printf(sb, ",\"border_width\":%d,\"gaps_inner\":%d,\"gaps_outer\":%d}",
 			config.border, config.gaps_inner, config.gaps_outer);
+	} else if (!strcmp(what, "themes")) {
+		config_list_themes(sb);
 	} else if (!strcmp(what, "keyboard")) {
 		json_keyboard(sb);
 	} else if (!strcmp(what, "version")) {
@@ -687,7 +702,7 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		sb_json_str(sb, config_path());
 		sb_puts(sb, "}");
 	} else {
-		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme or version",
+		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme, themes or version",
 			NULL);
 	}
 	return true;
@@ -710,6 +725,7 @@ static const struct {
 	{"overview", cmd_overview},
 	{"keyboard_layout", cmd_keyboard_layout},
 	{"dpms", cmd_dpms},
+	{"session", cmd_session},
 #ifdef BLISSWM_TEST
 	{"test_pointer", cmd_test_pointer},
 	{"test_key", cmd_test_key},

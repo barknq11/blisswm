@@ -1,0 +1,9 @@
+# Ice
+# Cold navy-black with a cyan accent
+bg       #0d1218
+surface  #141b23
+border   #26323f
+accent   #67d4f5
+text     #e6eef5
+muted    #8899aa
+urgent   #f87171

@@ -262,6 +262,9 @@ void ipc_event_keyboard(void) {
 }
 
 void ipc_event_window(const char *event, struct bliss_toplevel *t) {
+	/* Every window change passes here: the session file follows them */
+	if (strcmp(event, "focus") && strcmp(event, "window_title"))
+		session_changed();
 	uint32_t mask = !strcmp(event, "focus") ? EV_FOCUS : EV_WINDOW;
 	if (!anyone_listening(mask))
 		return;

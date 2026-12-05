@@ -1,0 +1,9 @@
+# Light
+# Warm off-white with a rust accent
+bg       #f4f3ef
+surface  #ffffff
+border   #d6d3cb
+accent   #c2551c
+text     #1d1c1a
+muted    #6b6862
+urgent   #c62828
