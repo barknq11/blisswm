@@ -77,6 +77,7 @@ struct bliss_output {
 	int workspace;
 	int prev_workspace; /* for `workspace back` */
 	bool tiled_alone; /* one tiled window: it fills the usable area */
+	uint32_t urgent; /* workspaces lit by a window that opened there, by bit */
 	bool gamma_dirty; /* night light switched: set the gamma ramp next frame */
 	/* DPMS: off keeps its place and windows; on comes back in this mode */
 	bool powered;
@@ -137,6 +138,9 @@ struct bliss_toplevel {
 	bool mapped, floating, fullscreen;
 	bool lone; /* the only tiled window on its workspace: no gaps, no border */
 	char scratch[SCRATCH_NAME_MAX]; /* a drop-down's name, "" for other windows */
+	/* For habits.c: where you were and what the app would do by itself */
+	int habit_open_ws;
+	bool habit_def_floating, habit_def_fullscreen, habit_skip;
 
 	struct wl_listener map;
 	struct wl_listener unmap;
@@ -272,6 +276,9 @@ struct bliss_bind {
 	bool mod; /* includes the Mod key (Super, or Alt when nested) */
 	xkb_keysym_t sym;
 	char *command;
+	/* As written in the config, for the cheat sheet: on the first bind of a
+	 * line only (a 1..9 range makes several), the rest NULL */
+	char *keys, *line_command;
 };
 
 struct bliss_rule {
@@ -329,6 +336,8 @@ struct bliss_config {
 	float shadow_color[4];
 	bool animations;
 	bool restore_session;
+	bool learn_habits; /* habits.c: open apps where you keep them */
+	bool gamemode; /* gamemode.c: GameMode for fullscreen games */
 	bool theme_apps; /* run `blisstheme apply` when the theme changes */
 	float dim_inactive; /* how much unfocused windows darken, 0 to 0.6 */
 	float opacity, inactive_opacity; /* of focused and unfocused windows */
@@ -416,6 +425,21 @@ void nightlight_set(bool enable);
 void nightlight_refresh(void);
 struct wlr_color_transform *nightlight_transform(size_t n);
 void nightlight_finish(void);
+
+/* gamemode.c: Feral GameMode while a game is fullscreen */
+void gamemode_update(void);
+void gamemode_finish(void);
+
+/* habits.c: apps open where you keep them */
+void habits_open(struct bliss_toplevel *t, struct bliss_output *o, bool def_floating,
+	bool def_fullscreen, bool restored);
+void habits_close(struct bliss_toplevel *t);
+void habits_logout(void);
+void habits_launched(void);
+bool habits_recent_launch(void);
+bool habits_forget(const char *app_id);
+void habits_list(struct strbuf *sb);
+bool rules_match(struct bliss_toplevel *t);
 
 /* scratchpad.c: drop-down windows */
 bool scratchpad_toggle(const char *name, const char *cmd);

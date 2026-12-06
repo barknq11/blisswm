@@ -144,7 +144,23 @@ static bool cmd_spawn(struct cmd_ctx *ctx) {
 	if (!*ctx->rest)
 		return fail(ctx, "spawn wants a command", NULL);
 	spawn(ctx->rest);
+	habits_launched(); /* its window is yours: follow it if a habit moves it */
 	return true;
+}
+
+/* habits list | habits forget APP|all */
+static bool cmd_habits(struct cmd_ctx *ctx) {
+	const char *a = ctx->argc > 1 ? ctx->argv[1] : "list";
+	if (!strcmp(a, "list") && ctx->argc <= 2) {
+		habits_list(ctx->result);
+		return true;
+	}
+	if (!strcmp(a, "forget") && ctx->argc == 3) {
+		if (!habits_forget(ctx->argv[2]))
+			return fail(ctx, "no habits for '%s'", ctx->argv[2]);
+		return true;
+	}
+	return fail(ctx, "habits wants list, or forget and an app id (or all)", NULL);
 }
 
 /* switcher next|prev: Alt+Tab through every window */
@@ -664,9 +680,10 @@ void json_workspace(struct strbuf *sb, struct bliss_output *o, int ws) {
 	bool active = o->workspace == ws;
 	sb_printf(sb, "{\"id\":%d,\"output\":", ws + 1);
 	sb_json_str(sb, o->wlr_output->name);
-	sb_printf(sb, ",\"active\":%s,\"focused\":%s,\"windows\":%d}",
+	sb_printf(sb, ",\"active\":%s,\"focused\":%s,\"windows\":%d,\"urgent\":%s}",
 		active ? "true" : "false",
-		active && output_focused() == o ? "true" : "false", windows);
+		active && output_focused() == o ? "true" : "false", windows,
+		o->urgent & (1u << ws) ? "true" : "false");
 }
 
 static void json_color(struct strbuf *sb, const char *key, const float c[4]) {
@@ -754,6 +771,23 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 			first = false;
 		}
 		sb_puts(sb, "]");
+	} else if (!strcmp(what, "binds")) {
+		/* Every bind line, as written: keys, command, and whether it can be
+		 * run as it stands (a 1..9 range can't) */
+		sb_puts(sb, "[");
+		bool first = true;
+		for (size_t i = 0; i < config.nbinds; i++) {
+			struct bliss_bind *b = &config.binds[i];
+			if (!b->keys)
+				continue;
+			sb_printf(sb, "%s{\"keys\":", first ? "" : ",");
+			sb_json_str(sb, b->keys);
+			sb_puts(sb, ",\"command\":");
+			sb_json_str(sb, b->line_command ? b->line_command : b->command);
+			sb_printf(sb, ",\"runnable\":%s}", b->line_command ? "false" : "true");
+			first = false;
+		}
+		sb_puts(sb, "]");
 	} else if (!strcmp(what, "cursor")) {
 		sb_puts(sb, "{\"theme\":");
 		sb_json_str(sb, server.cursor_mgr ? server.cursor_mgr->name : NULL);
@@ -779,7 +813,7 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		sb_json_str(sb, config_path());
 		sb_puts(sb, "}");
 	} else {
-		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme, themes, cursor or version",
+		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme, themes, cursor, binds or version",
 			NULL);
 	}
 	return true;
@@ -795,6 +829,7 @@ static const struct {
 	{"scratchpad", cmd_scratchpad},
 	{"nightlight", cmd_nightlight},
 	{"switcher", cmd_switcher},
+	{"habits", cmd_habits},
 	{"close", cmd_close},
 	{"focus", cmd_focus},
 	{"swap", cmd_swap},

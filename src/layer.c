@@ -112,6 +112,9 @@ static void layer_map(struct wl_listener *listener, void *data) {
 static void layer_unmap(struct wl_listener *listener, void *data) {
 	struct bliss_layer *l = wl_container_of(listener, l, unmap);
 	l->mapped = false;
+	/* The launcher closing: whatever opens next, you asked for */
+	if (l->surface->namespace && !strcmp(l->surface->namespace, "blisslaunch"))
+		habits_launched();
 	if (server.exclusive_layer == l)
 		server.exclusive_layer = NULL;
 	if (server.seat->keyboard_state.focused_surface == l->surface->surface)

@@ -164,6 +164,8 @@ static void tile(struct bliss_output *o) {
 void arrange(struct bliss_output *o) {
 	if (!o)
 		return;
+	/* You're looking at it now */
+	o->urgent &= ~(1u << o->workspace);
 	struct bliss_toplevel *t;
 	wl_list_for_each(t, &server.toplevels, link) {
 		if (t->output != o)
@@ -299,7 +301,9 @@ void toplevel_update_dim(struct bliss_toplevel *t) {
 	int bw = toplevel_border(t);
 	float a = config.dim_inactive;
 	wlr_scene_rect_set_color(t->dim, (float[4]){0, 0, 0, a});
-	wlr_scene_rect_set_size(t->dim, t->shown.width - 2 * bw, t->shown.height - 2 * bw);
+	/* Not drawn yet (it opened on a workspace that isn't showing): no size */
+	int w = t->shown.width - 2 * bw, h = t->shown.height - 2 * bw;
+	wlr_scene_rect_set_size(t->dim, w > 0 ? w : 0, h > 0 ? h : 0);
 	wlr_scene_node_set_position(&t->dim->node, bw, bw);
 	wlr_scene_node_raise_to_top(&t->dim->node);
 	wlr_scene_node_set_enabled(&t->dim->node, on);
@@ -354,10 +358,13 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 	/* Rules get the last word over what the client asked for */
 	t->floating = toplevel_wants_floating(t);
 	t->fullscreen = toplevel_wants_fullscreen(t);
+	bool def_floating = t->floating, def_fullscreen = t->fullscreen;
 	/* Coming back from the last session: where it was then */
 	bool scratch = scratchpad_claim(t);
 	bool restored = !scratch && session_place(t);
 	apply_rules(t);
+	/* Where you keep this app, unless a rule or the session said */
+	habits_open(t, o, def_floating, def_fullscreen, restored);
 	/* A drop-down asked for with `scratchpad`: floating, at the top */
 	if (scratch) {
 		t->floating = true;
@@ -383,13 +390,30 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 	}
 	foreign_toplevel_map(t);
 	ipc_event_window("window_open", t);
-	/* A rule may have sent it to a workspace that isn't showing */
-	if (toplevel_visible(t))
+	/* A rule or a habit may have sent it to a workspace that isn't showing.
+	 * Go along if it's fullscreen (a game) or you just launched it;
+	 * otherwise light that workspace up in the bar and stay put. */
+	if (toplevel_visible(t)) {
 		focus(t);
+	} else if (o && t->output == o && t->workspace >= 0 && t->workspace != o->workspace) {
+		if (t->fullscreen || habits_recent_launch()) {
+			int from = o->workspace;
+			o->prev_workspace = from;
+			o->workspace = t->workspace;
+			arrange(o);
+			anim_workspace(o, from, t->workspace);
+			ipc_event_workspace(o);
+			focus(t);
+		} else {
+			o->urgent |= 1u << t->workspace;
+		}
+	}
 }
 
 void toplevel_unmapped(struct bliss_toplevel *t) {
 	bool was_focused = focused_toplevel() == t;
+	/* How it ended up is a sample for its app's habits */
+	habits_close(t);
 
 	if (server.grabbed == t) {
 		server.cursor_mode = CURSOR_PASSTHROUGH;

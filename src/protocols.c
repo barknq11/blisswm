@@ -189,6 +189,8 @@ bool toplevel_inhibits_idle(struct bliss_toplevel *t) {
  * window on screen holds it too, asked or not: a game shouldn't dim or lock
  * because you play it with a controller. */
 void idle_update_inhibit(void) {
+	/* The same moments decide which games are fullscreen */
+	gamemode_update();
 	if (!idle_notifier)
 		return;
 	bool inhibited = false;

@@ -422,7 +422,7 @@ void result_activate(int index) {
 	if (index < 0 || index >= L.nresults)
 		return;
 	struct result *r = &L.results[index];
-	if (r->kind == RESULT_POWER || r->kind == RESULT_CLIP) {
+	if (r->kind == RESULT_POWER || r->kind == RESULT_CLIP || r->kind == RESULT_KEY) {
 		if (!modes_activate(r))
 			return;
 	} else if (r->kind == RESULT_RUN) {

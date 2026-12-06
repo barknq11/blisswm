@@ -26,6 +26,8 @@
  *                        window; Enter takes the whole screen, Escape cancels
  *   blissshot screen     the focused output
  *   blissshot window     the focused window
+ *   blissshot record     start a screen recording, or stop it (record.c)
+ *   blissshot mic        the mic in the recording, on or off
  *
  * The picture goes to ~/Pictures/Screenshots and the clipboard, and a
  * notification shows it; clicking that opens it. Screens are captured with
@@ -836,10 +838,19 @@ static void hand_off(const char *file) {
 	_exit(127);
 }
 
+int record_main(void);
+int record_mic(void);
+
 int main(int argc, char *argv[]) {
 	const char *mode = argc > 1 ? argv[1] : "region";
+	if (!strcmp(mode, "record"))
+		return record_main();
+	if (!strcmp(mode, "mic"))
+		return record_mic();
 	if (strcmp(mode, "region") && strcmp(mode, "screen") && strcmp(mode, "window")) {
-		fprintf(stderr, "usage: blissshot [region | screen | window]\n");
+		fprintf(stderr, "usage: blissshot [region | screen | window | record | mic]\n"
+			"  record  start recording the screen, or stop and save it\n"
+			"  mic     the microphone in the recording, on or off\n");
 		return strcmp(mode, "-h") && strcmp(mode, "--help");
 	}
 	signal(SIGCHLD, SIG_IGN);

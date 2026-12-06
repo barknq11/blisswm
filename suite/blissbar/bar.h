@@ -28,6 +28,9 @@ enum module {
 	MOD_LAYOUT, /* keyboard layout */
 	MOD_BELL,   /* notifications: history, do-not-disturb */
 	MOD_POWER,
+	MOD_MEDIA,  /* what's playing: play/pause, next, previous */
+	MOD_RECORD, /* a screen recording: click stops it */
+	MOD_REC_MIC, /* its microphone: click mutes or unmutes it */
 };
 
 #define MAX_TRAY_ITEMS 24
@@ -82,6 +85,7 @@ struct bar_output {
 struct workspace {
 	bool active, focused;
 	int windows;
+	bool urgent; /* a window opened there while you were elsewhere */
 };
 
 struct bar {
@@ -124,6 +128,7 @@ struct bar {
 
 	/* Keyboard layouts, from blisswm */
 	char kb_codes[4][8];
+	char kb_names[4][48]; /* "English (US)": for the OSD when it switches */
 	int kb_count, kb_active;
 
 	/* blissnotify's do-not-disturb */
@@ -158,17 +163,23 @@ void menu_pointer_leave(void);
 void menu_pointer_button(uint32_t button, uint32_t state);
 
 /* panel.c: popups under the bar's modules */
-enum panel_id { PANEL_NONE, PANEL_CALENDAR, PANEL_HISTORY, PANEL_POWER };
+enum panel_id { PANEL_NONE, PANEL_CALENDAR, PANEL_HISTORY, PANEL_POWER, PANEL_MEDIA, PANEL_SOUND };
 struct panel_kind {
 	void (*open)(void);  /* optional */
 	void (*close)(void); /* optional */
 	void (*size)(int *width, int *height); /* asked once, when it opens */
 	void (*draw)(cairo_t *cr, int width, int height);
 	bool (*motion)(double x, double y); /* -1, -1 on leave; true to redraw */
-	void (*press)(double x, double y, uint32_t button);
+	void (*press)(double x, double y, uint32_t button); /* on release, like menus */
 	void (*scroll)(int steps); /* optional */
+	void (*down)(double x, double y, uint32_t button); /* optional: a button went down */
+	void (*drag)(double x, double y); /* optional: moved with it held down */
 };
-extern const struct panel_kind calendar_panel, history_panel, power_panel;
+extern const struct panel_kind calendar_panel, history_panel, power_panel, media_panel,
+	sound_panel;
+
+/* sound.c: the sound panel; audio.c tells it the sound server changed */
+void sound_changed(void);
 void panel_toggle(enum panel_id id, struct bar_output *o, int anchor_x, int anchor_width,
 	uint32_t serial);
 void panel_close(void);
@@ -229,7 +240,8 @@ void brightness_set(int percent);
 void brightness_refresh(void);
 
 /* osd.c: the volume and brightness popup */
-enum osd_kind { OSD_VOLUME, OSD_BRIGHTNESS, OSD_NIGHTLIGHT };
+enum osd_kind { OSD_VOLUME, OSD_BRIGHTNESS, OSD_NIGHTLIGHT, OSD_LAYOUT };
+void osd_show_layout(const char *name); /* the layout just switched to */
 int osd_init(void); /* its hide timer's fd */
 void osd_show(enum osd_kind kind, int value, bool muted);
 void osd_timer(void);
@@ -237,6 +249,25 @@ void osd_finish(void);
 
 /* dnd.c: blissnotify's do-not-disturb over D-Bus */
 void dnd_init(void);
+
+/* record.c: a screen recording in progress (blissshot record) */
+int record_init(void); /* the runtime dir's inotify fd */
+int record_tick_fd(void);
+void record_readable(void);
+void record_tick(void);
+bool record_visible(bool *mic, char *label, size_t len);
+
+/* media.c: MPRIS players, shown while something plays */
+void media_init(void);
+bool media_visible(bool *playing, char *label, size_t len);
+void media_click(uint32_t button);
+int media_tick_fd(void); /* every second while the panel is open */
+cairo_surface_t *media_cover_small(void); /* the song's cover for the bar, or NULL */
+double media_progress(void); /* 0 to 1, or -1 */
+void media_control(int which); /* 0 previous, 1 play/pause, 2 next */
+void media_scroll_volume(int steps);
+int sound_stream_of(const char *name);
+void media_tick(void);
 void dnd_toggle(void);
 
 /* tray.c */

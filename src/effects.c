@@ -100,7 +100,8 @@ void effects_toplevel_update(struct bliss_toplevel *t) {
 	if (!on)
 		return;
 	wlr_scene_node_set_position(&t->blur->node, bw, bw);
-	wlr_scene_blur_set_size(t->blur, t->shown.width - 2 * bw, t->shown.height - 2 * bw);
+	int w = t->shown.width - 2 * bw, h = t->shown.height - 2 * bw;
+	wlr_scene_blur_set_size(t->blur, w > 0 ? w : 0, h > 0 ? h : 0);
 }
 
 void effects_layer_create(struct bliss_layer *l) {

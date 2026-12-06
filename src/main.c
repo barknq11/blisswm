@@ -363,7 +363,9 @@ int main(int argc, char *argv[]) {
 		server.nested ? " (nested, mod = Alt)" : "");
 	wl_display_run(server.display);
 
-	/* Before the apps go: what's open, for the next login */
+	/* Before the apps go: what's open, for the next login, and as habits */
+	habits_logout();
+	gamemode_finish();
 	session_save();
 	session_finish();
 	cleanup();

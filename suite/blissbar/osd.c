@@ -43,6 +43,7 @@ static struct {
 } osd = {.timer_fd = -1};
 
 static PangoFontDescription *font, *icon_font;
+static char osd_text[64]; /* OSD_LAYOUT's line */
 
 static uint64_t now_ms(void) {
 	struct timespec ts;
@@ -126,6 +127,8 @@ static void create(void) {
 static const char *icon(void) {
 	if (osd.kind == OSD_NIGHTLIGHT)
 		return osd.value ? "\xef\x80\xbd" : "\xee\x94\x98"; /* nightlight, light_mode */
+	if (osd.kind == OSD_LAYOUT)
+		return "\xee\x8c\x92"; /* keyboard */
 	if (osd.kind == OSD_BRIGHTNESS)
 		return osd.value < 34 ? "\xee\x86\xad" : osd.value < 67 ? "\xee\x86\xae" : "\xee\x86\xac";
 	if (osd.muted)
@@ -170,9 +173,9 @@ static void draw(cairo_t *cr, double alpha) {
 	struct color fg = osd.muted ? th->muted : th->text;
 	int x = 16;
 	x += show_text(cr, icon_font, icon(), x, fg, false, true) + 14;
-	if (osd.kind == OSD_NIGHTLIGHT) {
-		show_text(cr, font, osd.value ? "Night light on" : "Night light off", x, fg,
-			false, false);
+	if (osd.kind == OSD_NIGHTLIGHT || osd.kind == OSD_LAYOUT) {
+		show_text(cr, font, osd.kind == OSD_LAYOUT ? osd_text :
+			osd.value ? "Night light on" : "Night light off", x, fg, false, false);
 		cairo_pop_group_to_source(cr);
 		cairo_paint_with_alpha(cr, alpha);
 		return;
@@ -258,6 +261,12 @@ static void render(void) {
 	wl_surface_commit(osd.surface);
 	b->busy = true;
 	osd.dirty = false;
+}
+
+/* Switched keyboard layout: its name, briefly; the bar shows no layout */
+void osd_show_layout(const char *name) {
+	snprintf(osd_text, sizeof(osd_text), "%s", name);
+	osd_show(OSD_LAYOUT, 0, false);
 }
 
 void osd_show(enum osd_kind kind, int value, bool muted) {

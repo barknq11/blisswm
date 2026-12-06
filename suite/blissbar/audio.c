@@ -85,12 +85,15 @@ int audio_init(void) {
 void audio_readable(void) {
 	/* Drain everything first so a burst of events costs one refresh */
 	char buf[4096];
-	bool changed = false;
+	bool changed = false, panel_changed = false;
 	ssize_t n;
 	while ((n = read(sub_fd, buf, sizeof(buf) - 1)) > 0) {
 		buf[n] = '\0';
 		if (strstr(buf, "sink") || strstr(buf, "server"))
 			changed = true;
+		/* The sound panel also follows mics and apps' streams */
+		if (strstr(buf, "sink") || strstr(buf, "source") || strstr(buf, "server"))
+			panel_changed = true;
 	}
 	if (n == 0) {
 		/* The sound server went away (or restarted); start over */
@@ -102,6 +105,8 @@ void audio_readable(void) {
 	}
 	if (changed)
 		refresh();
+	if (panel_changed)
+		sound_changed();
 }
 
 bool audio_running(void) {

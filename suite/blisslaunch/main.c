@@ -12,13 +12,15 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../common/ipc.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "launch.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
 /* blisslaunch: the blisswm suite's launcher. `blisslaunch` opens it on
- * apps; `--run` starts in command mode, `--power` and `--clipboard` show
- * the power menu and the clipboard history instead. Running it while it's
+ * apps; `--run` starts in command mode, `--power`, `--clipboard` and
+ * `--keys` show the power menu, the clipboard history and every keybind
+ * instead. Running it while it's
  * open closes it, so one key toggles it. */
 
 struct launch L = {.scale = 1, .repeat_fd = -1};
@@ -475,12 +477,15 @@ int main(int argc, char *argv[]) {
 			L.mode = MODE_POWER;
 		} else if (!strcmp(argv[i], "--clipboard") || !strcmp(argv[i], "-c")) {
 			L.mode = MODE_CLIPBOARD;
+		} else if (!strcmp(argv[i], "--keys") || !strcmp(argv[i], "-k")) {
+			L.mode = MODE_KEYS;
 		} else {
-			printf("usage: blisslaunch [--run | --power | --clipboard]\n"
+			printf("usage: blisslaunch [--run | --power | --clipboard | --keys]\n"
 				"Opens the launcher; running it again closes it.\n"
 				"  --run        start in command mode (> command)\n"
 				"  --power      lock, suspend, log out, reboot, shut down\n"
-				"  --clipboard  cliphist's history; Enter copies, Shift+Delete forgets\n");
+				"  --clipboard  cliphist's history; Enter copies, Shift+Delete forgets\n"
+				"  --keys       every keybind; Enter runs one\n");
 			return !strcmp(argv[i], "-h") || !strcmp(argv[i], "--help") ? 0 : 1;
 		}
 	}
@@ -575,5 +580,9 @@ int main(int argc, char *argv[]) {
 	apps_free();
 	modes_free();
 	wl_display_disconnect(L.display);
+	/* A bind picked from --keys: now the keyboard is back where it was, so
+	 * commands like close or fullscreen find the window you were in */
+	if (L.after[0])
+		bliss_command(L.after);
 	return 0;
 }

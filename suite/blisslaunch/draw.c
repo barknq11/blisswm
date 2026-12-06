@@ -20,6 +20,7 @@
 #define GLYPH_CALCULATE "\xee\xa9\x9f"
 #define GLYPH_CLIPBOARD "\xee\x85\x8f" /* content_paste */
 #define GLYPH_IMAGE "\xee\x8f\xb4"     /* image */
+#define GLYPH_KEYBOARD "\xee\x8c\x92"  /* keyboard */
 
 static PangoFontDescription *font, *small_font, *icon_font;
 
@@ -115,6 +116,15 @@ static void draw_row(cairo_t *cr, struct result *r, int x, int y, bool selected)
 		if (armed && w + 12 < room)
 			text(cr, small_font, "Enter again to confirm", tx + w + 12, y, ROW_HEIGHT, 0,
 				dim, false);
+	} else if (r->kind == RESULT_KEY) {
+		/* The keys in a column, what they do after it */
+		const char *keys, *command;
+		bool runnable;
+		key_text(r->index, &keys, &command, &runnable);
+		int col = 210;
+		text(cr, font, keys, x + PAD, y, ROW_HEIGHT, col - 12, selected ? fg : th->accent, false);
+		text(cr, small_font, command, x + PAD + col, y, ROW_HEIGHT,
+			BOX_WIDTH - PAD - col - PAD, runnable ? fg : dim, false);
 	} else if (r->kind == RESULT_CLIP) {
 		bool image = clip_is_image(r->index);
 		text(cr, icon_font, image ? GLYPH_IMAGE : GLYPH_CLIPBOARD, x + PAD + 4, y, ROW_HEIGHT,
@@ -152,8 +162,10 @@ void launcher_draw(cairo_t *cr) {
 
 	/* The query, with a square caret after it */
 	const char *glyph = L.mode == MODE_POWER ? POWER_ICON :
-		L.mode == MODE_CLIPBOARD ? GLYPH_CLIPBOARD : GLYPH_SEARCH;
+		L.mode == MODE_CLIPBOARD ? GLYPH_CLIPBOARD :
+		L.mode == MODE_KEYS ? GLYPH_KEYBOARD : GLYPH_SEARCH;
 	const char *hint = L.mode == MODE_POWER ? "lock, suspend, log out, reboot, shut down" :
+		L.mode == MODE_KEYS ? "every keybind; type to find one, Enter runs it" :
 		L.mode == MODE_CLIPBOARD ? (L.nresults ? "clipboard history; Shift+Del forgets" :
 			"the clipboard history is empty") :
 		"apps, > command, or 2+2";

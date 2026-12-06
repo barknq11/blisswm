@@ -6,7 +6,8 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-/* Panels: the calendar, the notification history and the power menu. Each
+/* Panels: the calendar, the notification history, the power menu and the
+ * media player, and the sound panel. Each
  * is one xdg popup hanging under the module that opened it, its right edge
  * on the module's, drawn like the tray menus: square, bar colours, a
  * hairline border. The popup grab closes it when you click elsewhere;
@@ -16,6 +17,8 @@ static const struct panel_kind *kinds[] = {
 	[PANEL_CALENDAR] = &calendar_panel,
 	[PANEL_HISTORY] = &history_panel,
 	[PANEL_POWER] = &power_panel,
+	[PANEL_MEDIA] = &media_panel,
+	[PANEL_SOUND] = &sound_panel,
 };
 
 static struct panel_state {
@@ -30,6 +33,7 @@ static struct panel_state {
 	bool configured;
 	bool pointer_inside;
 	double pointer_x, pointer_y;
+	bool held; /* a button is down: motion is a drag */
 } panel;
 
 /* ---- text ---- */
@@ -255,6 +259,11 @@ void panel_pointer_motion(double x, double y) {
 	panel.pointer_inside = true;
 	panel.pointer_x = x;
 	panel.pointer_y = y;
+	if (panel.held && panel.kind && panel.kind->drag) {
+		panel.kind->drag(x, y);
+		render();
+		return;
+	}
 	if (panel.kind && panel.kind->motion && panel.kind->motion(x, y))
 		render();
 }
@@ -265,9 +274,21 @@ void panel_pointer_leave(void) {
 		render();
 }
 
-/* Act on release, like the menus */
+/* Act on release, like the menus; a press may start a drag */
 void panel_pointer_button(uint32_t button, uint32_t state) {
-	if (state != WL_POINTER_BUTTON_STATE_RELEASED || !panel.pointer_inside || !panel.kind)
+	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		if (!panel.pointer_inside || !panel.kind)
+			return;
+		panel.held = true;
+		if (panel.kind->down) {
+			panel.kind->down(panel.pointer_x, panel.pointer_y, button);
+			render();
+		}
+		return;
+	}
+	bool dragged = panel.held;
+	panel.held = false;
+	if ((!panel.pointer_inside && !dragged) || !panel.kind)
 		return;
 	panel.kind->press(panel.pointer_x, panel.pointer_y, button);
 	/* It may have closed the panel */

@@ -64,6 +64,7 @@ static void load_workspaces(void) {
 			.active = json_bool(json_get(w, "active"), false),
 			.focused = json_bool(json_get(w, "focused"), false),
 			.windows = (int)json_num(json_get(w, "windows"), 0),
+			.urgent = json_bool(json_get(w, "urgent"), false),
 		};
 	}
 	json_free(reply);
@@ -80,9 +81,17 @@ static void load_keyboard(struct json *kb) {
 	bar.kb_count = 0;
 	for (size_t i = 0; i < json_len(list) && i < 4; i++) {
 		const char *code = json_str(json_get(json_at(list, i), "code"), "?");
+		snprintf(bar.kb_names[bar.kb_count], sizeof(bar.kb_names[0]), "%s",
+			json_str(json_get(json_at(list, i), "name"), code));
 		snprintf(bar.kb_codes[bar.kb_count++], sizeof(bar.kb_codes[0]), "%.7s", code);
 	}
+	int was = bar.kb_active;
+	static bool loaded;
 	bar.kb_active = (int)json_num(json_get(kb, "active"), 0);
+	/* No layout in the bar: switching says which, for a moment */
+	if (loaded && was != bar.kb_active && bar.kb_active < bar.kb_count)
+		osd_show_layout(bar.kb_names[bar.kb_active]);
+	loaded = true;
 	bar_redraw();
 }
 
@@ -515,10 +524,13 @@ static void handle_brightness_signal(int sig) {
  *   open        right-click the first tray item
  *   hover L R   hover row R of menu level L
  *   click L R   ...and release on it
- *   panel M     open the panel of module M (clock, bell, power)
+ *   panel M     open the panel of module M (clock, bell, power, media, sound)
  *   pmove X Y   point at X, Y in the panel
  *   pclick X Y  click in the panel at X, Y (pright: right-click)
- *   pscroll N   turn the wheel over the panel */
+ *   bhover X    point at X on the bar itself
+ *   pdown X Y   press the button at X, Y in the panel (pmove drags, pup lets go)
+ *   pscroll N   turn the wheel over the panel
+ *   media B     click the media module with button B (left, right, middle) */
 void menu_test_pointer(int level, int row, bool click);
 void panel_test_click(double x, double y, uint32_t button);
 static void test_command(void) {
@@ -540,7 +552,9 @@ static void test_command(void) {
 		menu_test_pointer(l, r, true);
 	} else if (!strncmp(line, "panel ", 6) && o) {
 		enum module m = !strncmp(line + 6, "clock", 5) ? MOD_CLOCK :
-			!strncmp(line + 6, "bell", 4) ? MOD_BELL : MOD_POWER;
+			!strncmp(line + 6, "bell", 4) ? MOD_BELL :
+			!strncmp(line + 6, "media", 5) ? MOD_MEDIA :
+			!strncmp(line + 6, "sound", 5) ? MOD_VOLUME : MOD_POWER;
 		bar.pointer_output = o;
 		for (int i = 0; i < o->nhits; i++)
 			if (o->hits[i].module == m)
@@ -552,8 +566,21 @@ static void test_command(void) {
 		panel_test_click(l, r, 0x110);
 	} else if (sscanf(line, "pright %d %d", &l, &r) == 2) {
 		panel_test_click(l, r, 0x111);
+	} else if (sscanf(line, "bhover %d", &l) == 1 && o) {
+		bar.pointer_output = o;
+		bar.pointer_x = l;
+		update_hover();
+	} else if (sscanf(line, "pdown %d %d", &l, &r) == 2) {
+		panel_pointer_motion(l, r);
+		panel_pointer_button(0x110, WL_POINTER_BUTTON_STATE_PRESSED);
+	} else if (sscanf(line, "pup %d %d", &l, &r) == 2) {
+		panel_pointer_motion(l, r);
+		panel_pointer_button(0x110, WL_POINTER_BUTTON_STATE_RELEASED);
 	} else if (sscanf(line, "pscroll %d", &l) == 1) {
 		panel_pointer_scroll(l);
+	} else if (!strncmp(line, "media ", 6)) {
+		hit_click(MOD_MEDIA, 0, !strncmp(line + 6, "right", 5) ? 0x111 :
+			!strncmp(line + 6, "middle", 6) ? 0x112 : 0x110);
 	}
 }
 #endif
@@ -594,6 +621,8 @@ int main(int argc, char *argv[]) {
 	int clock_fd = clock_timer();
 	int tray_fd = tray_init();
 	dnd_init();
+	media_init();
+	int record_fd = record_init();
 	brightness_init();
 	int osd_fd = osd_init();
 	struct bliss_events events = {0};
@@ -624,6 +653,9 @@ int main(int argc, char *argv[]) {
 			{tray_fd, (short)tray_poll_events(), 0},
 			{brightness_fd(), POLLIN, 0},
 			{osd_fd, POLLIN, 0},
+			{record_fd, POLLIN, 0},
+			{record_tick_fd(), POLLIN, 0},
+			{media_tick_fd(), POLLIN, 0},
 #ifdef BLISSBAR_TEST
 			{STDIN_FILENO, POLLIN, 0},
 #endif
@@ -667,8 +699,14 @@ int main(int argc, char *argv[]) {
 			brightness_readable();
 		if (fds[7].revents)
 			osd_timer();
-#ifdef BLISSBAR_TEST
 		if (fds[8].revents)
+			record_readable();
+		if (fds[9].revents)
+			record_tick();
+		if (fds[10].revents)
+			media_tick();
+#ifdef BLISSBAR_TEST
+		if (fds[11].revents)
 			test_command();
 #endif
 		if (fds[4].revents) {

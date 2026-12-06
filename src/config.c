@@ -470,8 +470,11 @@ static void config_free(struct bliss_config *c) {
 	free(c->keyboard.variant);
 	free(c->keyboard.options);
 	free(c->keyboard.model);
-	for (size_t i = 0; i < c->nbinds; i++)
+	for (size_t i = 0; i < c->nbinds; i++) {
 		free(c->binds[i].command);
+		free(c->binds[i].keys);
+		free(c->binds[i].line_command);
+	}
 	free(c->binds);
 	for (size_t i = 0; i < c->nrules; i++) {
 		free(c->rules[i].app_id);
@@ -507,6 +510,8 @@ static void config_defaults(struct bliss_config *c) {
 		.shadow_color = {0, 0, 0, 0.45f},
 		.animations = true,
 		.restore_session = true,
+		.learn_habits = true,
+		.gamemode = true,
 		.theme_apps = true,
 		.animation_ms = 180,
 		.theme_name = xstrdup("everforest"),
@@ -572,6 +577,10 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 			ok = parse_bool(n, &c->animations, err);
 		else if (!strcmp(k, "restore_session"))
 			ok = parse_bool(n, &c->restore_session, err);
+		else if (!strcmp(k, "learn_habits"))
+			ok = parse_bool(n, &c->learn_habits, err);
+		else if (!strcmp(k, "gamemode"))
+			ok = parse_bool(n, &c->gamemode, err);
 		else if (!strcmp(k, "theme_apps"))
 			ok = parse_bool(n, &c->theme_apps, err);
 		else if (!strcmp(k, "animation_duration"))
@@ -742,6 +751,7 @@ static bool parse_bind(struct bliss_config *c, const char *src, struct node *n, 
 	}
 
 	bool ok = true;
+	size_t first = c->nbinds;
 	if (strlen(key) == 4 && key[1] == '.' && key[2] == '.' && key[0] < key[3]) {
 		for (char k = key[0]; k <= key[3]; k++) {
 			char name[2] = {k, '\0'};
@@ -752,6 +762,8 @@ static bool parse_bind(struct bliss_config *c, const char *src, struct node *n, 
 			}
 			add_bind(c, mods, mod, sym, replace_n(cmd, k));
 		}
+		if (ok && c->nbinds > first)
+			c->binds[first].line_command = xstrdup(cmd);
 		free(cmd);
 	} else {
 		xkb_keysym_t sym = xkb_keysym_from_name(key, XKB_KEYSYM_CASE_INSENSITIVE);
@@ -763,6 +775,8 @@ static bool parse_bind(struct bliss_config *c, const char *src, struct node *n, 
 		}
 	}
 	free(keys);
+	if (ok && c->nbinds > first)
+		c->binds[first].keys = xstrdup(n->args[1]);
 	return ok;
 }
 
@@ -1471,6 +1485,19 @@ void config_finish(void) {
 	free(theme_path);
 	free(theme_override);
 	free(theme_override_base);
+}
+
+/* Does any rule speak about this window? */
+bool rules_match(struct bliss_toplevel *t) {
+	const char *app_id = toplevel_app_id(t) ? toplevel_app_id(t) : "";
+	const char *title = toplevel_title(t) ? toplevel_title(t) : "";
+	for (size_t i = 0; i < config.nrules; i++) {
+		struct bliss_rule *r = &config.rules[i];
+		if ((!r->app_id || fnmatch(r->app_id, app_id, 0) == 0) &&
+				(!r->title || fnmatch(r->title, title, 0) == 0))
+			return true;
+	}
+	return false;
 }
 
 void apply_rules(struct bliss_toplevel *t) {
