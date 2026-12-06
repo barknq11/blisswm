@@ -15,6 +15,7 @@
 #define MAX_SHOWN 5
 #define MAX_ACTIONS 4
 #define MAX_HISTORY 30
+#define MAX_MISSED 30 /* remembered while a fullscreen window keeps us quiet */
 #define ICON_SIZE 40
 #define DEFAULT_TIMEOUT 5000 /* ms, when the app leaves it to us */
 
@@ -44,6 +45,7 @@ struct notification {
 	int urgency;      /* 0 low, 1 normal, 2 critical */
 	bool transient;   /* don't keep it in history */
 	bool resident;    /* stays after an action */
+	bool summary_popup; /* ours: "3 notifications while you were away" */
 
 	int timeout;      /* ms; 0 never */
 	uint64_t expires; /* ms, CLOCK_MONOTONIC; 0 while paused or never */
@@ -88,6 +90,8 @@ struct notify {
 	struct theme theme;
 	bool dnd;            /* do not disturb, by hand */
 	bool dnd_fullscreen; /* ...or because a fullscreen window has focus */
+	uint32_t missed[MAX_MISSED]; /* what came meanwhile, oldest first */
+	int nmissed;
 
 	/* Pointer */
 	bool pointer_inside;
@@ -115,6 +119,7 @@ void notifications_dismiss_all(void);
 void notifications_expire(void);
 bool notify_quiet(void);
 void notify_set_dnd(bool dnd);
+void notify_fullscreen_ended(void);
 bool popups_animating(void);
 void popups_layout(int *total_height);
 void popups_draw(cairo_t *cr);

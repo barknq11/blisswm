@@ -1,7 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include <pango/pangocairo.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "notify.h"
 
@@ -95,6 +97,10 @@ static int count_shown(void) {
 void notification_show(struct notification *n) {
 	/* Quiet: straight to history, unless it's critical */
 	if (notify_quiet() && n->urgency < 2) {
+		/* Kept back by a game, not by you: say so when it's over */
+		if (notify.dnd_fullscreen && !notify.dnd && !n->transient &&
+				notify.nmissed < MAX_MISSED)
+			notify.missed[notify.nmissed++] = n->id;
 		dbus_closed(n->id, CLOSE_EXPIRED);
 		history_add(n);
 		return;
@@ -436,6 +442,50 @@ struct notification *popup_at(double x, double y) {
 	return NULL;
 }
 
+/* Leaving a fullscreen game: one quiet popup for what came meanwhile,
+ * instead of all of them at once. Clicking it brings them back. */
+void notify_fullscreen_ended(void) {
+	if (!notify.nmissed || notify.dnd)
+		return;
+	/* The apps they came from, three at most */
+	char apps[160] = "";
+	int named = 0;
+	for (int i = notify.nmissed - 1; i >= 0 && named < 4; i--) {
+		struct notification *m = history_find(notify.missed[i]);
+		if (!m || !m->app || !*m->app || strstr(apps, m->app))
+			continue;
+		if (named == 3) {
+			strncat(apps, ", and more", sizeof(apps) - strlen(apps) - 1);
+			break;
+		}
+		if (named++)
+			strncat(apps, ", ", sizeof(apps) - strlen(apps) - 1);
+		strncat(apps, m->app, sizeof(apps) - strlen(apps) - 1);
+	}
+	struct notification *n = calloc(1, sizeof(*n));
+	if (!n)
+		return;
+	if (++notify.next_id == 0)
+		++notify.next_id;
+	n->id = notify.next_id;
+	n->app = strdup("blissnotify");
+	char summary[64];
+	snprintf(summary, sizeof(summary), notify.nmissed == 1 ?
+		"%d notification while you were away" : "%d notifications while you were away",
+		notify.nmissed);
+	n->summary = strdup(summary);
+	char *body = g_markup_escape_text(apps, -1);
+	n->body = strdup(body);
+	g_free(body);
+	n->received = time(NULL);
+	n->urgency = 1;
+	n->transient = true;
+	n->summary_popup = true;
+	n->has_default = true;
+	n->timeout = 10000;
+	notification_show(n);
+}
+
 void popup_click(struct notification *n, double x, double y, uint32_t button) {
 	enum { LEFT = 0x110, RIGHT = 0x111, MIDDLE = 0x112 };
 	if (button == MIDDLE) {
@@ -444,6 +494,14 @@ void popup_click(struct notification *n, double x, double y, uint32_t button) {
 	}
 	if (button == RIGHT) {
 		notification_close(n, CLOSE_DISMISSED);
+		return;
+	}
+	/* The summary: up come the ones it stood for */
+	if (n->summary_popup) {
+		notification_close(n, CLOSE_DISMISSED);
+		for (int i = 0; i < notify.nmissed; i++)
+			notification_restore(notify.missed[i]);
+		notify.nmissed = 0;
 		return;
 	}
 	double ry = y - n->y;

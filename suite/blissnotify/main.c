@@ -346,10 +346,13 @@ static void check_fullscreen(void) {
 		notify.dnd_fullscreen = fullscreen;
 		/* A game went fullscreen: clear the screen for it */
 		if (fullscreen) {
+			notify.nmissed = 0;
 			struct notification *n;
 			wl_list_for_each(n, &notify.shown, link)
 				if (n->urgency < 2)
 					notification_close(n, CLOSE_EXPIRED);
+		} else {
+			notify_fullscreen_ended();
 		}
 	}
 }

@@ -477,6 +477,7 @@ static void config_defaults(struct bliss_config *c) {
 		.gaps_inner = 6,
 		.gaps_outer = 10,
 		.mfact = 0.55f,
+		.dim_inactive = 0.08f,
 		.nmaster = 1,
 		.focus_follows_mouse = true,
 		.blur = true,
@@ -510,6 +511,9 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 		else if (!strcmp(k, "master_ratio")) {
 			ok = parse_float(n, 0.1, 0.9, &f, err);
 			c->mfact = f;
+		} else if (!strcmp(k, "dim_inactive")) {
+			ok = parse_float(n, 0, 0.6, &f, err);
+			c->dim_inactive = f;
 		} else if (!strcmp(k, "master_count"))
 			ok = parse_int(n, 0, 16, &c->nmaster, err);
 		else if (!strcmp(k, "layout")) {
@@ -1065,6 +1069,7 @@ static void config_apply(struct bliss_config *next, char *next_theme_path) {
 	config_free(&old);
 
 	apply_colors();
+	dim_update_all();
 	effects_apply();
 	input_apply_config();
 	outputs_apply_config();

@@ -86,6 +86,13 @@ window gives its half back. `togglesplit` fixes a split the other way.
 Super+right-drag moves the nearest split each way; `resize` grows a window by
 pixels.
 
+A window alone on its workspace fills it, with no gaps and no border; they
+come back with a second window, when there's something to separate.
+Unfocused windows darken a little (`dim_inactive 0.08`, 0 turns it off),
+except fullscreen ones and one playing a video or in a call. A fullscreen
+window on screen also keeps idle tools (hypridle, swayidle) from dimming or
+locking, whether or not the game asks.
+
 Keyboard layouts: `layout us,ara` with `options grp:alt_shift_toggle` gives
 two layouts switched with Alt+Shift. Binds always match the first layout, so
 they keep working whichever one is active.
@@ -125,7 +132,8 @@ nothing per frame; fullscreen windows skip it entirely. Turn it off with
 
 ## The suite: blissbar
 
-`blissbar` is the blisswm bar: square workspace cells on the left, tray icons,
+`blissbar` is the blisswm bar: square workspace cells on the left (empty ones
+dimmed), tray icons,
 the notification bell, the keyboard layout, network, monitor brightness, volume,
 the date (2026/12/5), the clock and a power button on the right, in the colours of the current theme (switching
 theme recolours it at once). It reserves its own space at the top of every
@@ -206,7 +214,9 @@ They slide in from the edge and fade out; the default config starts it.
 - Click a popup for its default action (Discord opens the chat), or a button
 - Right-click dismisses it, middle-click dismisses them all
 - They wait while the pointer is over them; critical ones wait for you
-- While a fullscreen window has focus, only critical ones show
+- While a fullscreen window has focus, only critical ones show; when you
+  leave it, one popup says how many came meanwhile and from which apps, and
+  clicking it brings them back
 
 `blissnotify dnd [on|off|toggle]` (Mod+n) turns do-not-disturb on and off;
 `blissnotify restore` (Mod+Shift+n) brings the last one back; `blissnotify
@@ -354,7 +364,7 @@ rule title "Steam*"  { workspace 5 }
 | Section | Settings |
 |---|---|
 | `theme NAME` | everforest (the default) or any theme listed under Themes, or your own |
-| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session`, `theme_apps` |
+| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session`, `theme_apps`, `dim_inactive` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |

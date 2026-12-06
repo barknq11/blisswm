@@ -172,8 +172,18 @@ static void handle_power_set_mode(struct wl_listener *listener, void *data) {
 		output_set_power(o, event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
 }
 
+bool toplevel_inhibits_idle(struct bliss_toplevel *t) {
+	struct inhibitor *i;
+	wl_list_for_each(i, &inhibitors, link)
+		if (toplevel_for_surface(i->inhibitor->surface) == t)
+			return true;
+	return false;
+}
+
 /* An inhibitor only counts while its window is on screen, so a video on a
- * hidden workspace doesn't keep the monitor awake forever */
+ * hidden workspace doesn't keep the monitor awake forever. A fullscreen
+ * window on screen holds it too, asked or not: a game shouldn't dim or lock
+ * because you play it with a controller. */
 void idle_update_inhibit(void) {
 	if (!idle_notifier)
 		return;
@@ -186,7 +196,13 @@ void idle_update_inhibit(void) {
 			break;
 		}
 	}
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link)
+		if (t->fullscreen && toplevel_visible(t))
+			inhibited = true;
 	wlr_idle_notifier_v1_set_inhibited(idle_notifier, inhibited);
+	/* Whoever holds it now stays bright */
+	dim_update_all();
 }
 
 static void inhibitor_destroy(struct wl_listener *listener, void *data) {

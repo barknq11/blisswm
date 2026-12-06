@@ -85,6 +85,7 @@ void toplevel_place(struct bliss_toplevel *t, struct wlr_box box) {
 
 	toplevel_update_surface(t);
 	effects_toplevel_update(t);
+	toplevel_update_dim(t);
 }
 
 /* ---- starting animations ---- */

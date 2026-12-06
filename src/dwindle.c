@@ -186,7 +186,7 @@ void dwindle_tile(struct bliss_output *o) {
 
 	if (!o->bsp[ws])
 		return;
-	int go = config.gaps_outer;
+	int go = outer_gap(o);
 	layout(o->bsp[ws], (struct wlr_box){
 		o->usable.x + go, o->usable.y + go,
 		o->usable.width - 2 * go, o->usable.height - 2 * go,

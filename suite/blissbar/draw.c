@@ -113,6 +113,7 @@ static void draw_workspaces(struct bar_output *o, cairo_t *cr) {
 	struct workspace *ws = screen_workspaces(o);
 	if (!ws)
 		return;
+	/* All ten, the empty ones dimmed */
 	for (int i = 0; i < MAX_WORKSPACES; i++) {
 		int x = i * BAR_HEIGHT;
 		struct color fg = ws[i].windows ? bar.theme.text : bar.theme.muted;
@@ -124,12 +125,6 @@ static void draw_workspaces(struct bar_output *o, cairo_t *cr) {
 		} else if (hovered(o, MOD_WORKSPACE, i + 1)) {
 			set_color(cr, bar.theme.surface);
 			cairo_rectangle(cr, x, 0, BAR_HEIGHT, BAR_HEIGHT);
-			cairo_fill(cr);
-		}
-		if (ws[i].windows && !ws[i].active) {
-			/* A small square marks workspaces with windows on them */
-			set_color(cr, bar.theme.accent);
-			cairo_rectangle(cr, x + BAR_HEIGHT / 2.0 - 3, BAR_HEIGHT - 5, 6, 2);
 			cairo_fill(cr);
 		}
 		char num[12];

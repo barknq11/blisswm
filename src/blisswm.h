@@ -74,6 +74,7 @@ struct bliss_output {
 	struct wl_list layers; /* bliss_layer.link */
 	int workspace;
 	int prev_workspace; /* for `workspace back` */
+	bool tiled_alone; /* one tiled window: it fills the usable area */
 	/* DPMS: off keeps its place and windows; on comes back in this mode */
 	bool powered;
 	struct wlr_output_mode *mode;
@@ -106,6 +107,7 @@ struct bliss_toplevel {
 	struct wlr_scene_tree *scene;   /* container: borders + surface */
 	struct wlr_scene_tree *surface; /* client surface tree; NULL while an X11 window is unmapped */
 	struct wlr_scene_rect *border[4];
+	struct wlr_scene_rect *dim; /* over the window while it isn't focused */
 	struct wlr_scene_blur *blur; /* behind the surface, seen through transparency */
 	struct wlr_scene_shadow *shadow; /* under everything else */
 
@@ -130,6 +132,7 @@ struct bliss_toplevel {
 	struct bliss_output *output;
 	int workspace;
 	bool mapped, floating, fullscreen;
+	bool lone; /* the only tiled window on its workspace: no gaps, no border */
 
 	struct wl_listener map;
 	struct wl_listener unmap;
@@ -321,6 +324,7 @@ struct bliss_config {
 	bool animations;
 	bool restore_session;
 	bool theme_apps; /* run `blisstheme apply` when the theme changes */
+	float dim_inactive; /* how much unfocused windows darken, 0 to 0.6 */
 	int animation_ms;
 
 	char *theme_name;
@@ -478,6 +482,10 @@ void arrange(struct bliss_output *o);
 void arrange_all(void);
 void apply_colors(void);
 int toplevel_border(struct bliss_toplevel *t);
+int outer_gap(struct bliss_output *o);
+void toplevel_update_dim(struct bliss_toplevel *t);
+void dim_update_all(void);
+bool toplevel_inhibits_idle(struct bliss_toplevel *t);
 void apply_rules(struct bliss_toplevel *t);
 void toplevel_mapped(struct bliss_toplevel *t);
 void toplevel_unmapped(struct bliss_toplevel *t);

@@ -5,7 +5,33 @@ bool toplevel_visible(struct bliss_toplevel *t) {
 }
 
 int toplevel_border(struct bliss_toplevel *t) {
-	return t->fullscreen ? 0 : config.border;
+	return t->fullscreen || t->lone ? 0 : config.border;
+}
+
+/* The gap around the tiled area: none when one window has it to itself */
+int outer_gap(struct bliss_output *o) {
+	return o->tiled_alone ? 0 : config.gaps_outer;
+}
+
+/* A window alone on its workspace fills it, edge to edge: gaps and borders
+ * only come back when there's a second one to separate it from */
+static void mark_lone(struct bliss_output *o) {
+	int n = 0;
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link)
+		if (toplevel_visible(t) && t->output == o && !t->floating && !t->fullscreen)
+			n++;
+	o->tiled_alone = n == 1;
+	wl_list_for_each(t, &server.toplevels, link) {
+		if (t->output != o || !toplevel_visible(t))
+			continue;
+		bool lone = n == 1 && !t->floating && !t->fullscreen;
+		if (lone == t->lone)
+			continue;
+		t->lone = lone;
+		for (int i = 0; i < 4; i++)
+			wlr_scene_node_set_enabled(&t->border[i]->node, !lone && !t->fullscreen);
+	}
 }
 
 /* Place the client surface inside the borders and crop anything it draws
@@ -59,7 +85,7 @@ void toplevel_set_fullscreen(struct bliss_toplevel *t, bool fullscreen) {
 	toplevel_send_fullscreen(t, fullscreen);
 	foreign_toplevel_update(t);
 	for (int i = 0; i < 4; i++)
-		wlr_scene_node_set_enabled(&t->border[i]->node, !fullscreen);
+		wlr_scene_node_set_enabled(&t->border[i]->node, !fullscreen && !t->lone);
 	toplevel_reparent(t);
 	arrange(t->output);
 	/* So the notifier can hold back while a game has the screen */
@@ -69,6 +95,7 @@ void toplevel_set_fullscreen(struct bliss_toplevel *t, bool fullscreen) {
 /* dwm's master/stack: nmaster windows share the left column, the rest
  * stack on the right */
 static void tile(struct bliss_output *o) {
+	mark_lone(o);
 	if (config.layout == LAYOUT_DWINDLE) {
 		dwindle_tile(o);
 		return;
@@ -94,7 +121,7 @@ static void tile(struct bliss_output *o) {
 			sweight += t->cfact;
 	}
 
-	int go = config.gaps_outer, gi = config.gaps_inner;
+	int go = outer_gap(o), gi = config.gaps_inner;
 	struct wlr_box area = {
 		.x = o->usable.x + go,
 		.y = o->usable.y + go,
@@ -204,6 +231,7 @@ void focus(struct bliss_toplevel *t) {
 	}
 	if (!t) {
 		wlr_seat_keyboard_notify_clear_focus(seat);
+		dim_update_all();
 		if (prev)
 			ipc_event_window("focus", NULL);
 		return;
@@ -225,8 +253,41 @@ void focus(struct bliss_toplevel *t) {
 			kb->keycodes, kb->num_keycodes, &kb->modifiers);
 	else
 		wlr_seat_keyboard_notify_enter(seat, toplevel_surface(t), NULL, 0, NULL);
+	dim_update_all();
 	/* After the enter, so the event reports this window as focused */
 	ipc_event_window("focus", t);
+}
+
+/* Unfocused windows darken a little, so focus shows at a glance. Not
+ * fullscreen ones, and not one playing a video or in a call (it's keeping
+ * the screen awake): you're watching it even when focus is elsewhere. */
+static bool dims(struct bliss_toplevel *t) {
+	return config.dim_inactive > 0 && t->mapped && !t->unmanaged && !t->fullscreen &&
+		t != focused_toplevel() && !toplevel_inhibits_idle(t);
+}
+
+void toplevel_update_dim(struct bliss_toplevel *t) {
+	if (!t->scene)
+		return;
+	bool on = dims(t);
+	if (!on && !t->dim)
+		return;
+	if (!t->dim)
+		t->dim = wlr_scene_rect_create(t->scene, 0, 0, (float[4]){0, 0, 0, 0});
+	/* Over the content, inside the borders */
+	int bw = toplevel_border(t);
+	float a = config.dim_inactive;
+	wlr_scene_rect_set_color(t->dim, (float[4]){0, 0, 0, a});
+	wlr_scene_rect_set_size(t->dim, t->shown.width - 2 * bw, t->shown.height - 2 * bw);
+	wlr_scene_node_set_position(&t->dim->node, bw, bw);
+	wlr_scene_node_raise_to_top(&t->dim->node);
+	wlr_scene_node_set_enabled(&t->dim->node, on);
+}
+
+void dim_update_all(void) {
+	struct bliss_toplevel *t;
+	wl_list_for_each(t, &server.toplevels, link)
+		toplevel_update_dim(t);
 }
 
 /* Push the current colours onto everything already on screen */
