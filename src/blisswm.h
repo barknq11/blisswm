@@ -396,7 +396,14 @@ void ipc_event_window(const char *event, struct bliss_toplevel *t);
 void ipc_event_reload(bool ok, const char *error);
 
 /* main.c */
-void spawn(const char *cmd);
+pid_t spawn(const char *cmd);
+
+/* supervise.c: exec lines come back when they crash */
+void supervise_init(void);
+void supervise_spawn(const char *cmd);
+void supervise_child_exited(pid_t pid, int status);
+void supervise_stop(void);
+void supervise_finish(void);
 void quit(void);
 
 /* output.c */

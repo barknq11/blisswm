@@ -328,6 +328,11 @@ A bare blisswm session has no bar, notification daemon or idle manager.
 Start what you use with `exec` lines in the config, for example
 `exec waybar`, `exec mako`, or
 `exec swayidle -w timeout 600 'swaylock -f' before-sleep 'swaylock -f'`.
+If one of them crashes, blisswm starts it again a second later, so a bar or
+notification daemon that dies comes back on its own. A clean exit or a kill
+(`pkill`) leaves it closed, and something that crashes three times in a row
+within seconds of starting is given up on; the log
+(`~/.local/state/blisswm/blisswm.log`) says which.
 
 Chromium-based browsers choose their password store from the desktop name,
 so under blisswm they won't find passwords saved in KWallet from Plasma.
@@ -371,7 +376,7 @@ rule title "Steam*"  { workspace 5 }
 | `bind KEYS COMMAND` | Modifiers: `Mod`, `Super`, `Alt`, `Ctrl`, `Shift`. `1..9` makes a range, `$n` is the key |
 | `rule app_id\|title PATTERN { }` | `float`, `fullscreen`, `workspace`, `tearing`. Patterns are shell globs |
 | `output NAME { }` | `mode`, `position`, `scale`, `transform`, `adaptive_sync`. `*` is every output |
-| `exec COMMAND` | Run once at startup |
+| `exec COMMAND` | Run once at startup, and again if it crashes |
 
 ### Sessions
 

@@ -39,7 +39,7 @@
 struct bliss_server server;
 static struct wl_event_source *sigint_source, *sigterm_source;
 
-void spawn(const char *cmd) {
+pid_t spawn(const char *cmd) {
 	pid_t pid = fork();
 	if (pid == 0) {
 		setsid();
@@ -54,6 +54,7 @@ void spawn(const char *cmd) {
 	} else if (pid < 0) {
 		wlr_log_errno(WLR_ERROR, "fork failed");
 	}
+	return pid;
 }
 
 void quit(void) {
@@ -74,7 +75,9 @@ static void handle_sigchld(int sig) {
 			break;
 		if (info.si_pid == xwayland_pid)
 			break;
-		waitpid(info.si_pid, NULL, 0);
+		int status;
+		if (waitpid(info.si_pid, &status, 0) == info.si_pid)
+			supervise_child_exited(info.si_pid, status);
 	}
 	errno = saved;
 }
@@ -138,6 +141,7 @@ static void setup(void) {
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGCHLD, &sa, NULL);
 	signal(SIGPIPE, SIG_IGN);
+	supervise_init();
 
 	server.backend = wlr_backend_autocreate(server.event_loop, &server.session);
 	if (!server.backend) {
@@ -241,6 +245,7 @@ static void setup(void) {
 }
 
 static void cleanup(void) {
+	supervise_stop();
 	xwayland_finish();
 	overview_close(); /* its pictures hold client buffers too */
 	wl_display_destroy_clients(server.display);
@@ -249,6 +254,7 @@ static void cleanup(void) {
 	ipc_finish();
 	protocols_finish();
 	outputs_finish();
+	supervise_finish();
 	wl_event_source_remove(sigint_source);
 	wl_event_source_remove(sigterm_source);
 

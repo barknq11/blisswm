@@ -1357,10 +1357,10 @@ void config_init(const char *path) {
 
 }
 
-/* exec lines run once per session, not on reload */
+/* exec lines run once per session, not on reload, and come back if they crash */
 void config_run_execs(void) {
 	for (size_t i = 0; i < config.nexecs; i++)
-		spawn(config.execs[i]);
+		supervise_spawn(config.execs[i]);
 }
 
 void config_finish(void) {
