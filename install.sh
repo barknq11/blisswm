@@ -205,7 +205,9 @@ fi
 
 # ---- fonts ----
 
-have_font() { fc-list ":family=$1" family 2>/dev/null | grep -q .; }
+# A .woff/.woff2 copy doesn't count: Pango (1.58+) won't draw with wrapped
+# fonts, so the bar would show the wrong icons
+have_font() { fc-list ":family=$1" file 2>/dev/null | grep -qv '\.woff2\?: *$'; }
 
 if [ "$FONTS" = 1 ] && { ! have_font "JetBrainsMono Nerd Font" || ! have_font "Material Symbols Outlined"; }; then
 	if ask "Install the fonts the suite draws with (JetBrainsMono Nerd Font, Material Symbols Outlined) for your user?"; then
