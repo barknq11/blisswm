@@ -96,7 +96,7 @@ debian)
 		libdrm-dev libgbm-dev libegl-dev libgles-dev libseat-dev hwdata libdisplay-info-dev
 		liblcms2-dev libxcb1-dev libxcb-icccm4-dev libxcb-composite0-dev libxcb-res0-dev
 		libxcb-xfixes0-dev libxcb-render0-dev libxcb-ewmh-dev libxcb-xinput-dev libxcb-dri3-dev
-		libxcb-present-dev libxcb-shm0-dev libxcb-errors-dev
+		libxcb-present-dev libxcb-shm0-dev libxcb-errors-dev libxcb-render-util0-dev
 		libcairo2-dev libpango1.0-dev librsvg2-dev libgdk-pixbuf-2.0-dev libsystemd-dev
 		libpam0g-dev libicu-dev"
 	WLROOTS_PKGS="libwlroots-0.20-dev"
@@ -108,7 +108,7 @@ debian)
 arch)
 	BUILD="base-devel git pkgconf meson ninja cmake wayland wayland-protocols libxkbcommon
 		libinput pixman libdrm mesa seatd hwdata libdisplay-info lcms2 libxcb xcb-util-wm
-		xcb-util-errors cairo pango librsvg gdk-pixbuf2 systemd-libs pam icu"
+		xcb-util-errors xcb-util-renderutil cairo pango librsvg gdk-pixbuf2 systemd-libs pam icu"
 	WLROOTS_PKGS="wlroots0.20"
 	SCENEFX_PKGS="scenefx0.5 scenefx"
 	RUNTIME="xorg-xwayland wl-clipboard libnotify libpulse ddcutil networkmanager
@@ -120,6 +120,7 @@ fedora)
 		wayland-protocols-devel libxkbcommon-devel libinput-devel pixman-devel libdrm-devel
 		mesa-libgbm-devel mesa-libEGL-devel mesa-libGLES-devel libseat-devel hwdata
 		libdisplay-info-devel lcms2-devel libxcb-devel xcb-util-wm-devel xcb-util-errors-devel
+		xcb-util-renderutil-devel xorg-x11-server-Xwayland-devel hwdata-devel
 		cairo-devel pango-devel librsvg2-devel gdk-pixbuf2-devel systemd-devel pam-devel libicu-devel"
 	WLROOTS_PKGS="wlroots0.20-devel wlroots-devel"
 	SCENEFX_PKGS="scenefx0.5-devel scenefx-devel"
@@ -171,7 +172,7 @@ needs_ldconfig=0
 if ! pkg-config --exists 'wlroots-0.20'; then
 	say "wlroots 0.20 isn't packaged here: building it"
 	build_meson wlroots https://gitlab.freedesktop.org/wlroots/wlroots.git "$WLROOTS_TAG" \
-		-Dexamples=false -Dbackends=drm,libinput -Drenderers=gles2 -Dallocators=gbm \
+		-Dexamples=false -Dbackends=drm,libinput,x11 -Drenderers=gles2 -Dallocators=gbm \
 		-Dxwayland=enabled -Dsession=enabled
 	needs_ldconfig=1
 fi

@@ -554,7 +554,9 @@ static void test_command(void) {
 		enum module m = !strncmp(line + 6, "clock", 5) ? MOD_CLOCK :
 			!strncmp(line + 6, "bell", 4) ? MOD_BELL :
 			!strncmp(line + 6, "media", 5) ? MOD_MEDIA :
-			!strncmp(line + 6, "sound", 5) ? MOD_VOLUME : MOD_POWER;
+			!strncmp(line + 6, "sound", 5) ? MOD_VOLUME :
+			!strncmp(line + 6, "network", 7) ? MOD_NETWORK :
+			!strncmp(line + 6, "bluetooth", 9) ? MOD_BLUETOOTH : MOD_POWER;
 		bar.pointer_output = o;
 		for (int i = 0; i < o->nhits; i++)
 			if (o->hits[i].module == m)
@@ -625,6 +627,7 @@ int main(int argc, char *argv[]) {
 	int record_fd = record_init();
 	brightness_init();
 	int osd_fd = osd_init();
+	int bt_fd = bt_init();
 	struct bliss_events events = {0};
 
 	bar.running = true;
@@ -632,6 +635,7 @@ int main(int argc, char *argv[]) {
 	while (bar.running) {
 		/* sd-bus may hold messages it read already, which poll can't see */
 		tray_dispatch();
+		bt_dispatch();
 		/* Here, not after poll: the signal interrupts poll and we loop */
 		if (bright_steps) {
 			int steps = bright_steps;
@@ -656,6 +660,12 @@ int main(int argc, char *argv[]) {
 			{record_fd, POLLIN, 0},
 			{record_tick_fd(), POLLIN, 0},
 			{media_tick_fd(), POLLIN, 0},
+			{bt_fd, bt_events(), 0},
+			{netpanel_tick_fd(), POLLIN, 0},
+			{proc_fd(0), POLLIN, 0},
+			{proc_fd(1), POLLIN, 0},
+			{proc_fd(2), POLLIN, 0},
+			{proc_fd(3), POLLIN, 0},
 #ifdef BLISSBAR_TEST
 			{STDIN_FILENO, POLLIN, 0},
 #endif
@@ -705,8 +715,15 @@ int main(int argc, char *argv[]) {
 			record_tick();
 		if (fds[10].revents)
 			media_tick();
-#ifdef BLISSBAR_TEST
 		if (fds[11].revents)
+			bt_dispatch();
+		if (fds[12].revents)
+			netpanel_tick();
+		for (int i = 0; i < MAX_PROCS; i++)
+			if (fds[13 + i].revents)
+				proc_readable(i);
+#ifdef BLISSBAR_TEST
+		if (fds[17].revents)
 			test_command();
 #endif
 		if (fds[4].revents) {

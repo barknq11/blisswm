@@ -174,6 +174,11 @@ static void handle_key(uint32_t key) {
 		return;
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
+		if (L.mode == MODE_SECRET) {
+			L.answered = true;
+			launch_quit();
+			return;
+		}
 		result_activate(L.selected);
 		return;
 	case XKB_KEY_Up:
@@ -479,13 +484,19 @@ int main(int argc, char *argv[]) {
 			L.mode = MODE_CLIPBOARD;
 		} else if (!strcmp(argv[i], "--keys") || !strcmp(argv[i], "-k")) {
 			L.mode = MODE_KEYS;
+		} else if (!strcmp(argv[i], "--password") && i + 1 < argc) {
+			L.mode = MODE_SECRET;
+			L.prompt = argv[++i];
 		} else {
-			printf("usage: blisslaunch [--run | --power | --clipboard | --keys]\n"
+			printf("usage: blisslaunch [--run | --power | --clipboard | --keys | "
+				"--password PROMPT]\n"
 				"Opens the launcher; running it again closes it.\n"
 				"  --run        start in command mode (> command)\n"
 				"  --power      lock, suspend, log out, reboot, shut down\n"
 				"  --clipboard  cliphist's history; Enter copies, Shift+Delete forgets\n"
-				"  --keys       every keybind; Enter runs one\n");
+				"  --keys       every keybind; Enter runs one\n"
+				"  --password PROMPT  ask for a secret, shown as dots; Enter prints it\n"
+				"               (exit 1 if cancelled)\n");
 			return !strcmp(argv[i], "-h") || !strcmp(argv[i], "--help") ? 0 : 1;
 		}
 	}
@@ -584,5 +595,11 @@ int main(int argc, char *argv[]) {
 	 * commands like close or fullscreen find the window you were in */
 	if (L.after[0])
 		bliss_command(L.after);
+	if (L.mode == MODE_SECRET) {
+		if (L.answered)
+			printf("%s\n", L.query);
+		explicit_bzero(L.query, sizeof(L.query));
+		return L.answered ? 0 : 1;
+	}
 	return 0;
 }

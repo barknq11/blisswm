@@ -21,6 +21,7 @@
 #define GLYPH_CLIPBOARD "\xee\x85\x8f" /* content_paste */
 #define GLYPH_IMAGE "\xee\x8f\xb4"     /* image */
 #define GLYPH_KEYBOARD "\xee\x8c\x92"  /* keyboard */
+#define GLYPH_LOCK "\xee\xa2\x97"      /* lock */
 
 static PangoFontDescription *font, *small_font, *icon_font;
 
@@ -163,8 +164,10 @@ void launcher_draw(cairo_t *cr) {
 	/* The query, with a square caret after it */
 	const char *glyph = L.mode == MODE_POWER ? POWER_ICON :
 		L.mode == MODE_CLIPBOARD ? GLYPH_CLIPBOARD :
-		L.mode == MODE_KEYS ? GLYPH_KEYBOARD : GLYPH_SEARCH;
-	const char *hint = L.mode == MODE_POWER ? "lock, suspend, log out, reboot, shut down" :
+		L.mode == MODE_KEYS ? GLYPH_KEYBOARD :
+		L.mode == MODE_SECRET ? GLYPH_LOCK : GLYPH_SEARCH;
+	const char *hint = L.mode == MODE_SECRET ? L.prompt :
+		L.mode == MODE_POWER ? "lock, suspend, log out, reboot, shut down" :
 		L.mode == MODE_KEYS ? "every keybind; type to find one, Enter runs it" :
 		L.mode == MODE_CLIPBOARD ? (L.nresults ? "clipboard history; Shift+Del forgets" :
 			"the clipboard history is empty") :
@@ -173,7 +176,18 @@ void launcher_draw(cairo_t *cr) {
 	int qx = b.x + PAD + ICON_SIZE + 12;
 	int room = b.width - (qx - b.x) - PAD - 10;
 	int w = 0;
-	if (L.query[0])
+	if (L.query[0] && L.mode == MODE_SECRET) {
+		/* A square per character, like the lock screen */
+		int chars = 0;
+		for (const char *c = L.query; *c; c++)
+			chars += (*c & 0xc0) != 0x80;
+		theme_set_color(cr, th->text);
+		for (int i = 0; i < chars && 4 + i * 12 + 8 < room; i++) {
+			cairo_rectangle(cr, qx + 4 + i * 12, b.y + (INPUT_HEIGHT - 8) / 2.0, 8, 8);
+			w = 4 + i * 12 + 8;
+		}
+		cairo_fill(cr);
+	} else if (L.query[0])
 		w = text(cr, font, L.query, qx, b.y, INPUT_HEIGHT, room, th->text, false);
 	else
 		/* After the caret, so it doesn't sit on the first letter */

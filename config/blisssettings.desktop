@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+GenericName=blisswm settings
+Comment=Appearance, windows, displays, sound, default apps, keyboard and mouse
+Exec=blisssettings
+Icon=preferences-system
+Categories=Settings;DesktopSettings;
+Keywords=settings;preferences;display;monitor;sound;theme;wallpaper;keyboard;mouse;default;apps;

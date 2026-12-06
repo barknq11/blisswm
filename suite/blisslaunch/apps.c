@@ -321,6 +321,10 @@ void results_update(void) {
 	const char *q = L.query;
 	while (*q == ' ')
 		q++;
+	if (L.mode == MODE_SECRET) {
+		launch_redraw();
+		return;
+	}
 	if (L.mode != MODE_APPS) {
 		modes_results(q);
 		launch_redraw();

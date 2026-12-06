@@ -44,6 +44,7 @@
 #define ICON_BRIGHT_LOW  "\xee\x86\xad" /* brightness_low */
 #define ICON_BRIGHT_MID  "\xee\x86\xae" /* brightness_medium */
 #define ICON_BRIGHT_HIGH "\xee\x86\xac" /* brightness_high */
+#define ICON_BT_ON       "\xee\x86\xa8" /* bluetooth_connected */
 
 static PangoFontDescription *text_font, *icon_font;
 
@@ -82,12 +83,17 @@ static void add_hit(struct bar_output *o, int x, int width, enum module m, int i
 
 static enum panel_id module_panel(enum module m) {
 	return m == MOD_CLOCK || m == MOD_DATE ? PANEL_CALENDAR : m == MOD_BELL ? PANEL_HISTORY :
-		m == MOD_POWER ? PANEL_POWER : m == MOD_MEDIA ? PANEL_MEDIA : m == MOD_VOLUME ? PANEL_SOUND : PANEL_NONE;
+		m == MOD_POWER ? PANEL_POWER : m == MOD_MEDIA ? PANEL_MEDIA :
+		m == MOD_VOLUME ? PANEL_SOUND :
+		m == MOD_NETWORK || m == MOD_BLUETOOTH ? PANEL_NETWORK : PANEL_NONE;
 }
 
 /* Under the pointer, or its panel is open */
+static enum module panel_opener; /* network and Bluetooth share a panel */
+
 static bool hovered(struct bar_output *o, enum module m, int index) {
-	if (module_panel(m) != PANEL_NONE && panel_open_id() == module_panel(m))
+	if (module_panel(m) != PANEL_NONE && panel_open_id() == module_panel(m) &&
+			(m != MOD_NETWORK && m != MOD_BLUETOOTH ? true : panel_opener == m))
 		return true;
 	return bar.pointer_output == o && bar.hover_module == m && bar.hover_index == index;
 }
@@ -335,6 +341,15 @@ static int draw_network(struct bar_output *o, cairo_t *cr, int right) {
 	return module(o, cr, right, MOD_NETWORK, ICON_WIFI, show ? label : NULL, bar.theme.text);
 }
 
+/* Only while a device is connected: headphones, a controller... */
+static int draw_bluetooth(struct bar_output *o, cairo_t *cr, int right) {
+	char label[200];
+	if (!bt_connected_summary(label, sizeof(label)))
+		return right;
+	bool show = hovered(o, MOD_BLUETOOTH, 0);
+	return module(o, cr, right, MOD_BLUETOOTH, ICON_BT_ON, show ? label : NULL, bar.theme.text);
+}
+
 /* Tray icons in square cells, like the workspaces; a line under one that
  * wants attention */
 static int draw_tray(struct bar_output *o, cairo_t *cr, int right) {
@@ -399,6 +414,7 @@ void draw_output(struct bar_output *o, cairo_t *cr) {
 	right = draw_volume(o, cr, right);
 	right = draw_brightness(o, cr, right);
 	right = draw_network(o, cr, right);
+	right = draw_bluetooth(o, cr, right);
 	right = draw_bell(o, cr, right);
 	/* The tray's cells are wider than their icons: line the last icon up
 	 * so the gap to the next module is the same 2 * PAD as everywhere
@@ -417,6 +433,10 @@ static void toggle_panel(enum module m) {
 	 * and toggling for each would open and close it again */
 	for (int i = 0; i < o->nhits; i++) {
 		if (o->hits[i].module == m && o->hits[i].index == 0) {
+			/* The other icon of a shared panel moves it, rather than closing it */
+			if (panel_open_id() == module_panel(m) && panel_opener != m)
+				panel_close();
+			panel_opener = m;
 			panel_toggle(module_panel(m), o, o->hits[i].x, o->hits[i].width,
 				bar.button_serial);
 			return;
@@ -443,10 +463,14 @@ void hit_click(enum module m, int index, uint32_t button) {
 	case MOD_NETWORK:
 		if (button == RIGHT)
 			spawn((const char *const[]){"nm-connection-editor", NULL});
-		else {
+		else if (button == MIDDLE) {
 			bar.net_show_ip = !bar.net_show_ip;
 			bar_redraw();
-		}
+		} else
+			toggle_panel(m);
+		break;
+	case MOD_BLUETOOTH:
+		toggle_panel(m);
 		break;
 	case MOD_BRIGHTNESS:
 		brightness_refresh();
@@ -521,6 +545,7 @@ void hit_scroll(enum module m, int index, int steps) {
 	case MOD_DATE:
 	case MOD_RECORD:
 	case MOD_REC_MIC:
+	case MOD_BLUETOOTH:
 		break;
 	case MOD_MEDIA:
 		media_scroll_volume(steps); /* that app's volume only */

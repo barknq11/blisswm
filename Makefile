@@ -1,4 +1,4 @@
-VERSION    = 0.1.0-dev
+VERSION    = 0.1.0
 PREFIX    ?= /usr/local
 BINDIR    ?= $(PREFIX)/bin
 # SDDM and GDM only look here, whatever the prefix
@@ -9,6 +9,8 @@ PKG_CONFIG ?= pkg-config
 PKGS = scenefx-0.5 wlroots-0.20 wayland-server xkbcommon libinput xcb xcb-icccm
 
 CFLAGS ?= -O2 -g
+# Yours (or the distro's packaging flags), for every program
+USER_CFLAGS := $(CFLAGS)
 CFLAGS += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
           -DWLR_USE_UNSTABLE -D_POSIX_C_SOURCE=200809L -DBLISSWM_VERSION=\"$(VERSION)\" -DBLISSWM_DATADIR=\"$(PREFIX)/share/blisswm\" -Ibuild -Isrc \
           $(shell $(PKG_CONFIG) --cflags $(PKGS))
@@ -24,12 +26,13 @@ GEN_HEADERS = build/default_config.h
 SRCS = $(wildcard src/*.c)
 OBJS = $(SRCS:src/%.c=build/%.o)
 
-all: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme
+all: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme \
+     blisssettings
 
 # ---- the suite ----
 
 SUITE_PKGS = wayland-client cairo pangocairo libsystemd librsvg-2.0 xkbcommon gdk-pixbuf-2.0
-SUITE_CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter -O2 -g -Ibuild/suite \
+SUITE_CFLAGS = -std=c11 -Wall -Wextra -Wno-unused-parameter $(USER_CFLAGS) -Ibuild/suite \
                $(shell $(PKG_CONFIG) --cflags $(SUITE_PKGS))
 SUITE_LIBS = $(shell $(PKG_CONFIG) --libs $(SUITE_PKGS)) -lm
 SUITE_COMMON = $(wildcard suite/common/*.c)
@@ -85,6 +88,13 @@ blisstheme: $(BLISSTHEME_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C)
 	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSTHEME_SRCS) $(SUITE_COMMON) \
 		$(SUITE_PROTO_C) $(SUITE_LIBS)
 
+BLISSSETTINGS_SRCS = $(wildcard suite/blisssettings/*.c) suite/blisstheme/cursors.c
+
+blisssettings: $(BLISSSETTINGS_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
+               suite/blisssettings/settings.h $(SUITE_COMMON_H) Makefile
+	$(CC) $(SUITE_CFLAGS) $(LDFLAGS) -o $@ $(BLISSSETTINGS_SRCS) $(SUITE_COMMON) \
+		$(SUITE_PROTO_C) $(SUITE_LIBS)
+
 BLISSLOCK_SRCS = $(wildcard suite/blisslock/*.c)
 
 blisslock: $(BLISSLOCK_SRCS) $(SUITE_COMMON) $(SUITE_PROTO_H) $(SUITE_PROTO_C) \
@@ -122,7 +132,7 @@ build/%.o: src/%.c src/blisswm.h $(PROTO_HEADERS) $(GEN_HEADERS) | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 blissctl: tools/blissctl.c
-	$(CC) -std=c11 -Wall -Wextra -O2 -g $(LDFLAGS) -o $@ $<
+	$(CC) -std=c11 -Wall -Wextra $(USER_CFLAGS) $(LDFLAGS) -o $@ $<
 
 # The shipped config doubles as the built-in defaults
 build/default_config.h: config/blisswm.conf | build
@@ -142,9 +152,11 @@ try: all
 	env -u BLISSWM_SOCKET PATH="$(CURDIR):$$PATH" ./blisswm
 
 clean:
-	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme
+	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme \
+		blisssettings
 
-install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme
+install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme \
+         blisssettings
 	install -Dm755 blisswm $(DESTDIR)$(BINDIR)/blisswm
 	install -Dm755 blissctl $(DESTDIR)$(BINDIR)/blissctl
 	install -Dm755 blissbar $(DESTDIR)$(BINDIR)/blissbar
@@ -154,6 +166,9 @@ install: blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot b
 	install -Dm755 blissshot $(DESTDIR)$(BINDIR)/blissshot
 	install -Dm755 blisslock $(DESTDIR)$(BINDIR)/blisslock
 	install -Dm755 blisstheme $(DESTDIR)$(BINDIR)/blisstheme
+	install -Dm755 blisssettings $(DESTDIR)$(BINDIR)/blisssettings
+	install -Dm644 config/blisssettings.desktop \
+		$(DESTDIR)$(PREFIX)/share/applications/blisssettings.desktop
 	# PAM looks in /etc/pam.d whatever the prefix
 	install -Dm644 config/blisslock.pam $(DESTDIR)/etc/pam.d/blisslock
 	# Written straight to the destination, so `sudo make install` leaves
@@ -177,6 +192,7 @@ uninstall:
 		$(DESTDIR)$(BINDIR)/blissbar $(DESTDIR)$(BINDIR)/blissnotify \
 		$(DESTDIR)$(BINDIR)/blisslaunch $(DESTDIR)$(BINDIR)/blisswall $(DESTDIR)$(BINDIR)/blissshot \
 		$(DESTDIR)$(BINDIR)/blisslock $(DESTDIR)$(BINDIR)/blisstheme $(DESTDIR)/etc/pam.d/blisslock \
+		$(DESTDIR)$(BINDIR)/blisssettings $(DESTDIR)$(PREFIX)/share/applications/blisssettings.desktop \
 		$(DESTDIR)$(BINDIR)/blisswm-session \
 		$(DESTDIR)$(WAYLAND_SESSIONS_DIR)/blisswm.desktop \
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf

@@ -115,4 +115,6 @@ void net_readable(void) {
 	/* A Wi-Fi roam keeps the interface; look the SSID up again */
 	bar.net_ssid[0] = '\0';
 	net_refresh();
+	if (panel_open_id() == PANEL_NETWORK)
+		wifi_refresh("no");
 }

@@ -1,0 +1,39 @@
+# Maintainer: barknq11 <138164480+barknq11@users.noreply.github.com>
+pkgname=blisswm
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Dynamic tiling Wayland compositor, with its own bar, launcher, lock screen and settings'
+arch=(x86_64)
+url='https://github.com/barknq11/blisswm'
+license=(MIT)
+# wlroots 0.20 and SceneFX 0.5 are built along and bundled in /usr/lib/blisswm
+depends=(wayland libxkbcommon libinput pixman libdrm mesa libglvnd seatd libdisplay-info lcms2
+	libxcb xcb-util-wm xcb-util-errors xcb-util-renderutil cairo pango librsvg gdk-pixbuf2 glib2 systemd-libs pam icu
+	xorg-xwayland fontconfig)
+makedepends=(git curl meson ninja wayland-protocols hwdata pkgconf)
+optdepends=('alacritty: the default terminal (Mod+Return)'
+	'wl-clipboard: copying screenshots and the clipboard history'
+	'libnotify: notify-send, used by the suite'
+	'libpulse: pactl, for the sound panel and volume keys'
+	'networkmanager: the network panel'
+	'bluez: the Bluetooth part of the network panel'
+	'ddcutil: monitor brightness over DDC/CI'
+	'xdg-desktop-portal-wlr: screen sharing and recording'
+	'xdg-desktop-portal-gtk: file pickers'
+	'gpu-screen-recorder: screen recording (blissshot record)'
+	'cliphist: the clipboard history (Mod+v)')
+backup=(etc/pam.d/blisslock)
+install=blisswm.install
+options=(!debug !lto)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+	cd "$pkgname-$pkgver"
+	WORK="$srcdir/work" packaging/build.sh "$srcdir/stage"
+}
+
+package() {
+	cp -a "$srcdir/stage/." "$pkgdir/"
+	install -Dm644 "$srcdir/$pkgname-$pkgver/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

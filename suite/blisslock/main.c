@@ -11,6 +11,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <linux/input-event-codes.h>
+
+#include "cursor-shape-v1-client-protocol.h"
 #include "ext-session-lock-v1-client-protocol.h"
 #include "lock.h"
 
@@ -22,7 +25,7 @@
  *   blisslock -f   lock, then go to the background once locked (for idle
  *                  daemons and before-sleep hooks, which wait for it) */
 
-struct lock K = {.repeat_fd = -1};
+struct lock K = {.repeat_fd = -1, .media_hover = -1};
 
 
 uint64_t now_ms(void) {
@@ -204,10 +207,38 @@ static void submit(void) {
 	lock_redraw();
 }
 
+/* Media and volume keys: the compositor's binds sleep while locked */
+static bool media_key(xkb_keysym_t sym) {
+	switch (sym) {
+	case XKB_KEY_XF86AudioPlay:
+	case XKB_KEY_XF86AudioPause:
+		media_action(MEDIA_PLAY);
+		return true;
+	case XKB_KEY_XF86AudioNext:
+		media_action(MEDIA_NEXT);
+		return true;
+	case XKB_KEY_XF86AudioPrev:
+		media_action(MEDIA_PREV);
+		return true;
+	case XKB_KEY_XF86AudioRaiseVolume:
+		media_volume(1);
+		return true;
+	case XKB_KEY_XF86AudioLowerVolume:
+		media_volume(-1);
+		return true;
+	case XKB_KEY_XF86AudioMute:
+		media_volume(0);
+		return true;
+	}
+	return false;
+}
+
 static void handle_key(uint32_t key) {
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(K.xkb_state, key);
+	if (media_key(sym))
+		return;
 	if (K.state == STATE_CHECKING)
 		return; /* wait for PAM's answer */
-	xkb_keysym_t sym = xkb_state_key_get_one_sym(K.xkb_state, key);
 	bool ctrl = xkb_state_mod_name_is_active(K.xkb_state, XKB_MOD_NAME_CTRL,
 		XKB_STATE_MODS_EFFECTIVE) > 0;
 	switch (sym) {
@@ -291,8 +322,11 @@ static void keyboard_key(void *data, struct wl_keyboard *kb, uint32_t serial, ui
 		return;
 	}
 	handle_key(code);
-	/* Only Backspace repeats: a held letter shouldn't fill the field */
-	if (xkb_state_key_get_one_sym(K.xkb_state, code) == XKB_KEY_BackSpace && K.repeat_rate > 0) {
+	/* Only Backspace and the volume keys repeat: a held letter shouldn't
+	 * fill the field */
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(K.xkb_state, code);
+	if ((sym == XKB_KEY_BackSpace || sym == XKB_KEY_XF86AudioRaiseVolume ||
+			sym == XKB_KEY_XF86AudioLowerVolume) && K.repeat_rate > 0) {
 		K.repeat_key = code;
 		struct itimerspec spec = {
 			.it_value = {K.repeat_delay / 1000, (K.repeat_delay % 1000) * 1000000L},
@@ -329,10 +363,79 @@ static const struct wl_keyboard_listener keyboard_listener = {
 	.repeat_info = keyboard_repeat_info,
 };
 
+/* ---- pointer: only for the media buttons ---- */
+
+static void set_hover(int target) {
+	if (target != K.media_hover) {
+		K.media_hover = target;
+		lock_redraw();
+	}
+}
+
+static void pointer_enter(void *data, struct wl_pointer *p, uint32_t serial,
+		struct wl_surface *surface, wl_fixed_t x, wl_fixed_t y) {
+	K.pointer_output = NULL;
+	struct lock_output *o;
+	wl_list_for_each(o, &K.outputs, link)
+		if (o->surface == surface)
+			K.pointer_output = o;
+	if (K.cursor_device)
+		wp_cursor_shape_device_v1_set_shape(K.cursor_device, serial,
+			WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+	if (K.pointer_output)
+		set_hover(lock_media_target(K.pointer_output, wl_fixed_to_double(x),
+			wl_fixed_to_double(y)));
+}
+
+static void pointer_leave(void *data, struct wl_pointer *p, uint32_t serial,
+		struct wl_surface *surface) {
+	K.pointer_output = NULL;
+	set_hover(-1);
+}
+
+static void pointer_motion(void *data, struct wl_pointer *p, uint32_t time, wl_fixed_t x,
+		wl_fixed_t y) {
+	if (K.pointer_output)
+		set_hover(lock_media_target(K.pointer_output, wl_fixed_to_double(x),
+			wl_fixed_to_double(y)));
+}
+
+static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, uint32_t time,
+		uint32_t button, uint32_t state) {
+	if (button == BTN_LEFT && state == WL_POINTER_BUTTON_STATE_RELEASED && K.media_hover >= 0)
+		media_action(K.media_hover);
+}
+
+static void pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis,
+		wl_fixed_t value) {}
+static void pointer_frame(void *data, struct wl_pointer *p) {}
+static void pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source) {}
+static void pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) {}
+static void pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis,
+		int32_t discrete) {}
+
+static const struct wl_pointer_listener pointer_listener = {
+	.enter = pointer_enter,
+	.leave = pointer_leave,
+	.motion = pointer_motion,
+	.button = pointer_button,
+	.axis = pointer_axis,
+	.frame = pointer_frame,
+	.axis_source = pointer_axis_source,
+	.axis_stop = pointer_axis_stop,
+	.axis_discrete = pointer_axis_discrete,
+};
+
 static void seat_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
 	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !K.keyboard) {
 		K.keyboard = wl_seat_get_keyboard(seat);
 		wl_keyboard_add_listener(K.keyboard, &keyboard_listener, NULL);
+	}
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !K.pointer) {
+		K.pointer = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(K.pointer, &pointer_listener, NULL);
+		if (K.cursor_shape)
+			K.cursor_device = wp_cursor_shape_manager_v1_get_pointer(K.cursor_shape, K.pointer);
 	}
 }
 
@@ -351,6 +454,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
 		K.shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
 	} else if (!strcmp(interface, ext_session_lock_manager_v1_interface.name)) {
 		K.manager = wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1);
+	} else if (!strcmp(interface, wp_cursor_shape_manager_v1_interface.name)) {
+		K.cursor_shape = wl_registry_bind(registry, name, &wp_cursor_shape_manager_v1_interface, 1);
 	} else if (!strcmp(interface, wl_seat_interface.name) && !K.seat) {
 		K.seat = wl_registry_bind(registry, name, &wl_seat_interface, version < 5 ? version : 5);
 		wl_seat_add_listener(K.seat, &seat_listener, NULL);
@@ -430,6 +535,7 @@ int main(int argc, char *argv[]) {
 	int auth_fd = auth_init();
 	int clock_fd = minute_timer();
 	int wrong_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+	int media_fd = media_init();
 
 	K.lock = ext_session_lock_manager_v1_lock(K.manager);
 	ext_session_lock_v1_add_listener(K.lock, &lock_listener, NULL);
@@ -449,8 +555,10 @@ int main(int argc, char *argv[]) {
 			{auth_fd, POLLIN, 0},
 			{clock_fd, POLLIN, 0},
 			{wrong_fd, POLLIN, 0},
+			{media_fd, media_events(), 0},
+			{media_tick_fd(), POLLIN, 0},
 		};
-		if (poll(fds, 5, -1) < 0) {
+		if (poll(fds, 7, -1) < 0) {
 			wl_display_cancel_read(K.display);
 			if (errno == EINTR)
 				continue;
@@ -491,6 +599,10 @@ int main(int argc, char *argv[]) {
 			K.state = K.password_len ? STATE_TYPING : STATE_IDLE;
 			lock_redraw();
 		}
+		if (fds[5].revents)
+			media_dispatch();
+		if (fds[6].revents)
+			media_tick();
 	}
 
 	clear_password();

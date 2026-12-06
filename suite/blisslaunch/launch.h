@@ -35,7 +35,7 @@ struct result {
 	int score;
 };
 
-enum mode { MODE_APPS, MODE_POWER, MODE_CLIPBOARD, MODE_KEYS };
+enum mode { MODE_APPS, MODE_POWER, MODE_CLIPBOARD, MODE_KEYS, MODE_SECRET };
 
 struct launch {
 	struct wl_display *display;
@@ -81,6 +81,8 @@ struct launch {
 	double pointer_x, pointer_y;
 	double scroll_acc;
 	char after[512]; /* a bind's command, sent to blisswm once we've closed */
+	const char *prompt; /* --password: what it's for */
+	bool answered;      /* --password: Enter, not Escape */
 };
 
 extern struct launch L;

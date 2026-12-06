@@ -142,6 +142,8 @@ static void centred_text(cairo_t *cr, const char *font, const char *s, double cx
 	g_object_unref(l);
 }
 
+static void draw_media(struct lock_output *o, cairo_t *cr);
+
 bool lock_animating(void) {
 	return K.state == STATE_WRONG && now_ms() - K.wrong_at < SHAKE_MS;
 }
@@ -226,6 +228,132 @@ void lock_draw(struct lock_output *o, cairo_t *cr) {
 	}
 	if (status)
 		centred_text(cr, "JetBrainsMono Nerd Font 10", status, cx, fy + FIELD_H + 22, sc);
+
+	draw_media(o, cr);
+}
+
+
+
+/* ---- what's playing: a card under the field ---- */
+
+#define CARD_W 360
+#define CARD_PAD 8
+#define CARD_H (MEDIA_ART + 2 * CARD_PAD)
+#define CARD_GAP 56 /* from the field's bottom edge */
+#define MEDIA_BUTTON 36
+#define ICON_FONT "Material Symbols Outlined 22"
+#define ICON_PREV "\xee\x81\x85"
+#define ICON_PLAY "\xee\x80\xb7"
+#define ICON_PAUSE "\xee\x80\xb4"
+#define ICON_NEXT "\xee\x81\x84"
+#define ICON_MUSIC "\xee\x90\x85"
+
+static void card_origin(struct lock_output *o, double *x, double *y) {
+	*x = o->width / 2.0 - CARD_W / 2.0;
+	*y = o->height / 2.0 + 10 + FIELD_H + CARD_GAP;
+}
+
+static double button_x(double card_x, int i) {
+	return card_x + CARD_W - CARD_PAD - (3 - i) * MEDIA_BUTTON;
+}
+
+int lock_media_target(struct lock_output *o, double x, double y) {
+	struct media_info m;
+	if (!media_now(&m))
+		return -1;
+	double cx, cy;
+	card_origin(o, &cx, &cy);
+	if (y < cy + CARD_PAD || y >= cy + CARD_H - CARD_PAD)
+		return -1;
+	for (int i = 0; i < 3; i++) {
+		double bx = button_x(cx, i);
+		if (x >= bx && x < bx + MEDIA_BUTTON)
+			return i;
+	}
+	return -1;
+}
+
+static void text_line(cairo_t *cr, const char *font, const char *s, double x, double y,
+		int width, struct color c) {
+	PangoLayout *l = pango_cairo_create_layout(cr);
+	PangoFontDescription *f = pango_font_description_from_string(font);
+	pango_layout_set_font_description(l, f);
+	pango_font_description_free(f);
+	pango_layout_set_text(l, s, -1);
+	pango_layout_set_width(l, width * PANGO_SCALE);
+	pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+	pango_layout_set_single_paragraph_mode(l, TRUE);
+	theme_set_color(cr, c);
+	cairo_move_to(cr, x, y);
+	pango_cairo_show_layout(cr, l);
+	g_object_unref(l);
+}
+
+static void draw_media(struct lock_output *o, cairo_t *cr) {
+	struct media_info m;
+	if (!media_now(&m))
+		return;
+	struct theme *th = &K.theme;
+	double x, y;
+	card_origin(o, &x, &y);
+	cairo_set_source_rgba(cr, th->bg.r, th->bg.g, th->bg.b, 0.82);
+	cairo_rectangle(cr, x, y, CARD_W, CARD_H);
+	cairo_fill(cr);
+	theme_set_color(cr, th->border);
+	cairo_set_line_width(cr, 1);
+	cairo_rectangle(cr, x + 0.5, y + 0.5, CARD_W - 1, CARD_H - 1);
+	cairo_stroke(cr);
+
+	/* The cover, or a note */
+	double ax = x + CARD_PAD, ay = y + CARD_PAD;
+	if (m.cover) {
+		cairo_save(cr);
+		cairo_translate(cr, ax, ay);
+		cairo_scale(cr, 0.5, 0.5);
+		cairo_set_source_surface(cr, m.cover, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	} else {
+		theme_set_color(cr, th->surface);
+		cairo_rectangle(cr, ax, ay, MEDIA_ART, MEDIA_ART);
+		cairo_fill(cr);
+		centred_text(cr, ICON_FONT, ICON_MUSIC, ax + MEDIA_ART / 2.0, ay + MEDIA_ART / 2.0,
+			th->muted);
+	}
+
+	/* Title and artist */
+	double tx = ax + MEDIA_ART + 12;
+	int tw = (int)(button_x(x, 0) - 8 - tx);
+	if (m.artist[0]) {
+		text_line(cr, "JetBrainsMono Nerd Font Bold 11", m.title, tx, y + CARD_H / 2.0 - 20,
+			tw, th->text);
+		text_line(cr, "JetBrainsMono Nerd Font 10", m.artist, tx, y + CARD_H / 2.0 + 2, tw,
+			th->muted);
+	} else {
+		text_line(cr, "JetBrainsMono Nerd Font Bold 11", m.title, tx, y + CARD_H / 2.0 - 9,
+			tw, th->text);
+	}
+
+	/* Previous, play/pause, next */
+	const char *icons[3] = {ICON_PREV, m.playing ? ICON_PAUSE : ICON_PLAY, ICON_NEXT};
+	for (int i = 0; i < 3; i++) {
+		double bx = button_x(x, i);
+		if (K.media_hover == i && K.pointer_output == o) {
+			theme_set_color(cr, th->surface);
+			cairo_rectangle(cr, bx, y + CARD_PAD, MEDIA_BUTTON, MEDIA_ART);
+			cairo_fill(cr);
+		}
+		centred_text(cr, ICON_FONT, icons[i], bx + MEDIA_BUTTON / 2.0, y + CARD_H / 2.0,
+			K.media_hover == i && K.pointer_output == o ? th->accent : th->text);
+	}
+
+	/* How far in, along the bottom edge */
+	if (m.progress >= 0) {
+		theme_set_color(cr, th->accent);
+		cairo_rectangle(cr, x, y + CARD_H - 2, CARD_W * (m.progress > 1 ? 1 : m.progress), 2);
+		cairo_fill(cr);
+	}
 }
 
 bool lock_wrong_expired(void) {

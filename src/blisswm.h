@@ -400,6 +400,8 @@ bool config_set_theme(const char *name, char **err);
 const char *config_path(void);
 bool config_save_theme(const char *name, char **err);
 bool config_save_cursor(const char *name, int size, char **err);
+bool config_set(const char *block, const char *const *pairs, int npairs, char **err);
+void config_json(struct strbuf *sb);
 const char *config_theme_path(void);
 void config_theme_apps_start(void);
 void config_list_themes(struct strbuf *sb);

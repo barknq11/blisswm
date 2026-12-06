@@ -1259,6 +1259,271 @@ bool config_save_theme(const char *name, char **err) {
 	return config_reload(err);
 }
 
+/* ---- config set: one setting, written in place ---- */
+
+struct path_part {
+	char word[64], arg[128]; /* `output DP-1 {`: word output, arg DP-1 */
+};
+
+/* "input/keyboard", "output:DP-1", "." (the top level) */
+static int split_block_path(const char *block, struct path_part *parts, int max) {
+	if (!strcmp(block, "."))
+		return 0;
+	int n = 0;
+	char copy[256];
+	snprintf(copy, sizeof(copy), "%s", block);
+	for (char *save = NULL, *c = strtok_r(copy, "/", &save); c && n < max;
+			c = strtok_r(NULL, "/", &save)) {
+		char *colon = strchr(c, ':');
+		if (colon)
+			*colon = '\0';
+		snprintf(parts[n].word, sizeof(parts[n].word), "%s", c);
+		snprintf(parts[n].arg, sizeof(parts[n].arg), "%s", colon ? colon + 1 : "");
+		n++;
+	}
+	return n;
+}
+
+/* Does this line open the block `p` (`word {` or `word arg {`)? */
+static bool opens_block(const char *p, const char *end, const struct path_part *part) {
+	size_t wl = strlen(part->word);
+	if ((size_t)(end - p) <= wl || strncmp(p, part->word, wl) || (p[wl] != ' ' && p[wl] != '\t'))
+		return false;
+	const char *q = p + wl;
+	while (q < end && (*q == ' ' || *q == '\t'))
+		q++;
+	if (part->arg[0]) {
+		size_t al = strlen(part->arg);
+		bool quoted = *q == '"';
+		if (quoted)
+			q++;
+		if ((size_t)(end - q) < al || strncmp(q, part->arg, al))
+			return false;
+		q += al;
+		if (quoted) {
+			if (*q != '"')
+				return false;
+			q++;
+		}
+		while (q < end && (*q == ' ' || *q == '\t'))
+			q++;
+	}
+	return q < end && *q == '{';
+}
+
+static void indent(struct strbuf *sb, int depth) {
+	for (int i = 0; i < depth; i++)
+		sb_puts(sb, "    ");
+}
+
+/* The blocks from parts[from] down, with `key value` inside, at `depth` */
+static void new_blocks(struct strbuf *sb, const struct path_part *parts, int n, int from,
+		int depth, const char *key, const char *value) {
+	for (int i = from; i < n; i++) {
+		indent(sb, depth + i - from);
+		if (parts[i].arg[0])
+			sb_printf(sb, "%s %s {\n", parts[i].word, parts[i].arg);
+		else
+			sb_printf(sb, "%s {\n", parts[i].word);
+	}
+	indent(sb, depth + n - from);
+	sb_printf(sb, "%s %s\n", key, value);
+	for (int i = n - 1; i >= from; i--) {
+		indent(sb, depth + i - from);
+		sb_puts(sb, "}\n");
+	}
+}
+
+/* The config with `key value` set inside the block: the existing line
+ * replaced (its indent and comment kept), or added at the end of the block,
+ * with the block made if there isn't one. value NULL removes the line. */
+static char *config_with(const char *in, const struct path_part *parts, int nparts,
+		const char *key, const char *value) {
+	struct strbuf out = {0};
+	int depth = 0, matched = 0;
+	bool done = false;
+	size_t klen = strlen(key);
+	for (const char *line = in; *line;) {
+		const char *end = strchr(line, '\n');
+		size_t len = end ? (size_t)(end - line + 1) : strlen(line);
+		const char *stop = line + len;
+		const char *p = line;
+		while (p < stop && (*p == ' ' || *p == '\t'))
+			p++;
+		int opens = 0, closes = 0;
+		for (const char *q = p; q < stop && *q != '#'; q++) {
+			if (*q == '"')
+				for (q++; q < stop && *q != '"'; q++)
+					;
+			else if (*q == '{')
+				opens++;
+			else if (*q == '}')
+				closes++;
+		}
+		bool emitted = false;
+		if (!done && depth == matched && matched == nparts && !strncmp(p, key, klen) &&
+				(p[klen] == ' ' || p[klen] == '\t' || p[klen] == '\n' || !p[klen])) {
+			if (value) {
+				const char *hash = memchr(p, '#', stop - p);
+				/* The same gap as before, so aligned values stay aligned */
+				const char *gap = p + klen, *gap_end = gap;
+				while (gap_end < stop && (*gap_end == ' ' || *gap_end == '\t'))
+					gap_end++;
+				if (gap_end == gap || gap_end >= stop || *gap_end == '\n' || *gap_end == '#')
+					gap = " ", gap_end = gap + 1;
+				sb_printf(&out, "%.*s%s%.*s%s", (int)(p - line), line, key,
+					(int)(gap_end - gap), gap, value);
+				if (hash)
+					sb_printf(&out, " %.*s",
+						(int)(stop - hash - (end ? 1 : 0)), hash);
+				sb_puts(&out, "\n");
+			}
+			emitted = done = true;
+		} else if (!done && closes > opens && *p == '}' && depth == matched && matched > 0 &&
+				depth - 1 == matched - 1) {
+			/* The end of the deepest matched block: add it here */
+			if (value)
+				new_blocks(&out, parts, nparts, matched, depth, key, value);
+			done = true;
+		}
+		if (!emitted)
+			sb_printf(&out, "%.*s", (int)len, line);
+		if (!end && !emitted)
+			sb_puts(&out, "\n");
+		/* Follow the blocks: one of ours opening, or closing */
+		if (opens > closes && depth == matched && matched < nparts &&
+				opens_block(p, stop, &parts[matched]))
+			matched++;
+		depth += opens - closes;
+		if (depth < 0)
+			depth = 0;
+		if (matched > depth)
+			matched = depth;
+		line += len;
+	}
+	if (!done && value) {
+		if (nparts == 0)
+			sb_printf(&out, "%s %s\n", key, value);
+		else {
+			sb_puts(&out, "\n");
+			new_blocks(&out, parts, nparts, 0, 0, key, value);
+		}
+	}
+	return out.data ? out.data : xstrdup("");
+}
+
+static bool write_config(const char *data, char **err) {
+	struct strbuf tp = {0};
+	sb_printf(&tp, "%s.tmp", conf_path);
+	FILE *f = fopen(tp.data, "w");
+	bool ok = f && fputs(data, f) >= 0;
+	if (f && fclose(f) != 0)
+		ok = false;
+	if (ok && rename(tp.data, conf_path) != 0)
+		ok = false;
+	if (!ok) {
+		struct strbuf sb = {0};
+		sb_printf(&sb, "couldn't write %s: %s", conf_path, strerror(errno));
+		*err = sb.data;
+		unlink(tp.data);
+	}
+	sb_free(&tp);
+	return ok;
+}
+
+/* Settings from blisssettings: each pair is a key and its value (NULL to
+ * remove it), all in one block, written together and checked before
+ * anything is written, then reloaded once */
+bool config_set(const char *block, const char *const *pairs, int npairs, char **err) {
+	struct path_part parts[4];
+	int nparts = split_block_path(block, parts, 4);
+	for (int i = 0; i < npairs; i++) {
+		const char *k = pairs[2 * i], *v = pairs[2 * i + 1];
+		if (!*k || strpbrk(k, "\n{}#") || (v && strpbrk(v, "\n{}#"))) {
+			*err = xstrdup("a setting can't hold newlines, braces or #");
+			return false;
+		}
+	}
+	char *src = NULL;
+	if (access(conf_path, F_OK) == 0 && !(src = read_file(conf_path, err)))
+		return false;
+	char *text = xstrdup(src ? src : default_config);
+	free(src);
+	for (int i = 0; i < npairs; i++) {
+		char *next = config_with(text, parts, nparts, pairs[2 * i], pairs[2 * i + 1]);
+		free(text);
+		text = next;
+	}
+	/* Only a config that loads gets written */
+	struct bliss_config check;
+	struct parsed_colors pc = {0};
+	config_defaults(&check);
+	bool ok = parse_config(&check, text, &pc, err);
+	config_free(&check);
+	if (ok)
+		ok = write_config(text, err);
+	free(text);
+	if (!ok)
+		return false;
+	free(theme_override);
+	free(theme_override_base);
+	theme_override = theme_override_base = NULL;
+	return config_reload(err);
+}
+
+static void json_bool(struct strbuf *sb, const char *k, bool v) {
+	sb_printf(sb, "\"%s\":%s,", k, v ? "true" : "false");
+}
+
+/* `get config`: what the settings app shows */
+void config_json(struct strbuf *sb) {
+	struct bliss_config *c = &config;
+	sb_printf(sb, "{\"border\":%d,\"gaps_inner\":%d,\"gaps_outer\":%d,\"master_ratio\":%.2f,"
+		"\"master_count\":%d,\"layout\":\"%s\",\"blur_radius\":%d,\"blur_passes\":%d,"
+		"\"shadow_blur\":%d,\"animation_duration\":%d,\"dim_inactive\":%.2f,"
+		"\"opacity\":%.2f,\"inactive_opacity\":%.2f,\"nightlight_temperature\":%d,",
+		c->border, c->gaps_inner, c->gaps_outer, c->mfact, c->nmaster,
+		c->layout == LAYOUT_DWINDLE ? "dwindle" : "master", c->blur_radius, c->blur_passes,
+		c->shadow_blur, c->animation_ms, c->dim_inactive, c->opacity, c->inactive_opacity,
+		c->nightlight_temperature);
+	json_bool(sb, "focus_follows_mouse", c->focus_follows_mouse);
+	json_bool(sb, "allow_tearing", c->allow_tearing);
+	json_bool(sb, "blur", c->blur);
+	json_bool(sb, "shadows", c->shadows);
+	json_bool(sb, "animations", c->animations);
+	json_bool(sb, "restore_session", c->restore_session);
+	json_bool(sb, "learn_habits", c->learn_habits);
+	json_bool(sb, "gamemode", c->gamemode);
+	json_bool(sb, "theme_apps", c->theme_apps);
+	json_bool(sb, "nightlight", nightlight_on());
+	sb_puts(sb, "\"theme\":");
+	sb_json_str(sb, c->theme_name);
+	sb_puts(sb, ",\"cursor\":");
+	sb_json_str(sb, server.cursor_mgr && server.cursor_mgr->name ? server.cursor_mgr->name : "");
+	sb_printf(sb, ",\"cursor_size\":%u,\"keyboard\":{\"layout\":",
+		server.cursor_mgr ? server.cursor_mgr->size : 24);
+	sb_json_str(sb, c->keyboard.layout ? c->keyboard.layout : "");
+	sb_puts(sb, ",\"variant\":");
+	sb_json_str(sb, c->keyboard.variant ? c->keyboard.variant : "");
+	sb_puts(sb, ",\"options\":");
+	sb_json_str(sb, c->keyboard.options ? c->keyboard.options : "");
+	sb_printf(sb, ",\"repeat_rate\":%d,\"repeat_delay\":%d},\"pointer\":{\"accel_profile\":\"%s\","
+		"\"speed\":%.2f,\"natural_scroll\":%s,\"tap\":%s},\"terminal\":",
+		c->keyboard.repeat_rate, c->keyboard.repeat_delay,
+		c->pointer.accel_profile == ACCEL_FLAT ? "flat" :
+		c->pointer.accel_profile == ACCEL_ADAPTIVE ? "adaptive" : "default",
+		c->pointer.speed, c->pointer.natural_scroll ? "true" : "false",
+		c->pointer.tap ? "true" : "false");
+	/* The terminal: what Mod+Return spawns */
+	const char *term = "";
+	for (size_t i = 0; i < c->nbinds; i++)
+		if (c->binds[i].keys && !strcasecmp(c->binds[i].keys, "Mod+Return") &&
+				!strncmp(c->binds[i].command, "spawn ", 6))
+			term = c->binds[i].command + 6;
+	sb_json_str(sb, term);
+	sb_puts(sb, "}");
+}
+
 /* Is there a cursor theme called `name` where Xcursor looks? */
 static bool cursor_theme_exists(const char *name) {
 	const char *home = getenv("HOME"), *data = getenv("XDG_DATA_HOME");

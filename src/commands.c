@@ -11,7 +11,7 @@
 /* One command language for binds and IPC: `bind Mod+j focus next` runs the
  * same thing as `blissctl focus next`. */
 
-#define MAX_ARGS 8
+#define MAX_ARGS 64
 
 struct cmd_ctx {
 	int argc;
@@ -549,6 +549,53 @@ static bool cmd_cursor(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* config set BLOCK KEY VALUE [-- KEY VALUE]...: settings written into the
+ * config in place, then reloaded. BLOCK is general, input/keyboard,
+ * output:DP-1, or . for the top level; a value of - removes the line.
+ * config unset BLOCK KEY is the same as a value of -. */
+static bool cmd_config(struct cmd_ctx *ctx) {
+	bool unset = ctx->argc >= 4 && !strcmp(ctx->argv[1], "unset");
+	if (ctx->argc < 4 || (strcmp(ctx->argv[1], "set") && !unset))
+		return fail(ctx, "config wants set BLOCK KEY VALUE [-- KEY VALUE...] or unset BLOCK KEY",
+			NULL);
+	const char *pairs[64];
+	char *values[32];
+	int npairs = 0;
+	for (int i = 3; i < ctx->argc && npairs < 32;) {
+		int j = i + 1;
+		while (j < ctx->argc && strcmp(ctx->argv[j], "--"))
+			j++;
+		struct strbuf v = {0};
+		for (int k = i + 1; k < j; k++)
+			sb_printf(&v, "%s%s", k > i + 1 ? " " : "", ctx->argv[k]);
+		values[npairs] = v.data;
+		pairs[2 * npairs] = ctx->argv[i];
+		pairs[2 * npairs + 1] = unset || !v.data || !strcmp(v.data, "-") ? NULL : v.data;
+		npairs++;
+		i = j + 1;
+	}
+	/* "bind Mod+Return": a key can be two words, joined by = on the wire */
+	char *keys[32];
+	for (int i = 0; i < npairs; i++) {
+		keys[i] = xstrdup(pairs[2 * i]);
+		for (char *c = keys[i]; *c; c++)
+			if (*c == '=')
+				*c = ' ';
+		pairs[2 * i] = keys[i];
+	}
+	char *err = NULL;
+	bool ok = config_set(ctx->argv[2], pairs, npairs, &err);
+	for (int i = 0; i < npairs; i++) {
+		free(values[i]);
+		free(keys[i]);
+	}
+	if (!ok) {
+		sb_puts(ctx->error, err ? err : "couldn't save");
+		free(err);
+	}
+	return ok;
+}
+
 /* Monitors off or on, for idle daemons and keybinds */
 static bool cmd_dpms(struct cmd_ctx *ctx) {
 	const char *a = ctx->argc == 2 ? ctx->argv[1] : "";
@@ -804,6 +851,8 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 			config.border, config.gaps_inner, config.gaps_outer);
 	} else if (!strcmp(what, "themes")) {
 		config_list_themes(sb);
+	} else if (!strcmp(what, "config")) {
+		config_json(sb);
 	} else if (!strcmp(what, "keyboard")) {
 		json_keyboard(sb);
 	} else if (!strcmp(what, "version")) {
@@ -813,7 +862,7 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		sb_json_str(sb, config_path());
 		sb_puts(sb, "}");
 	} else {
-		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme, themes, cursor, binds or version",
+		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme, themes, cursor, binds, config or version",
 			NULL);
 	}
 	return true;
@@ -855,6 +904,7 @@ static const struct {
 	{"workspace", cmd_workspace},
 	{"move_to_workspace", cmd_move_to_workspace},
 	{"reload", cmd_reload},
+	{"config", cmd_config},
 	{"theme", cmd_theme},
 	{"cursor", cmd_cursor},
 	{"quit", cmd_quit},

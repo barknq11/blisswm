@@ -5,6 +5,31 @@ Square corners, quiet colours, nothing in the way.
 
 ## Install
 
+### Packages
+
+Each [release](https://github.com/barknq11/blisswm/releases) has packages for
+the three big families; download yours and install it:
+
+| Distro | Command |
+|---|---|
+| Arch Linux (and Manjaro, EndeavourOS) | `sudo pacman -U ./blisswm-*-x86_64.pkg.tar.zst` |
+| Debian 13 (trixie) | `sudo apt install ./blisswm_*_amd64.deb` |
+| Fedora 44 or 45 | `sudo dnf install ./blisswm-*.fc44.x86_64.rpm` (or `fc45`) |
+
+On Ubuntu, Debian testing or another distro, build from source (below): the
+`.deb` is made for Debian 13's libraries.
+
+They bundle wlroots 0.20 and SceneFX 0.5 (in `/usr/lib/blisswm`, seen only by
+blisswm's programs) and the bar's two fonts, so nothing else has to be built.
+Log out, pick **blisswm** on the login screen, and you're in.
+
+The recipes are in [packaging/](packaging): a `PKGBUILD`, an RPM spec and a
+`.deb` script, all around `packaging/build.sh`. Each has a `ci.sh` that builds
+its package in a container of that distro; `packaging/release.yml` is a GitHub
+Actions workflow that does all of them on a `v*` tag and makes the release.
+
+### From source
+
 On Debian/Ubuntu, Arch or Fedora:
 
 ```
@@ -39,7 +64,8 @@ sudo make install
 ```
 
 This builds `blisswm`, `blissctl` and the suite: `blissbar`, `blissnotify`,
-`blisslaunch`, `blisswall`, `blissshot`, `blisslock` and `blisstheme`.
+`blisslaunch`, `blisswall`, `blissshot`, `blisslock`, `blisstheme` and
+`blisssettings`.
 
 At run time the suite uses Xwayland (for X11 apps), `wl-copy` (wl-clipboard),
 `notify-send` (libnotify), `pactl` (PipeWire or PulseAudio), `nmcli`
@@ -154,8 +180,9 @@ nothing per frame; fullscreen windows skip it entirely. Turn it off with
 - **Middle**: the date and clock (`Sun 2026/12/6   19:15`), centred. To their
   left, only while there is one: the song playing (its cover, title, and a
   thin line under it for how far in you are), and a recording in progress.
-- **Right**: tray icons, the notification bell, network, monitor brightness,
-  volume and a power button, as icons; pointing at one shows its word or
+- **Right**: tray icons, the notification bell, Bluetooth (only while a
+  device is connected), network, monitor brightness, volume and a power
+  button, as icons; pointing at one shows its word or
   number (wired, 100%, 83%). There's no keyboard layout in the bar: switching
   layout shows its name for a moment instead.
 
@@ -168,6 +195,22 @@ Speakers...), your microphone, and every app playing sound right now, each
 with a mute button and a slider: click or drag a slider to set it, scroll over a
 row for 5% steps, middle-click a row to mute it. It follows changes made
 anywhere else, and goes through `pactl`, so PipeWire and PulseAudio both work.
+
+The network panel has three parts:
+- **Wired**: each Ethernet port, with its address; click one that's
+  disconnected to connect it.
+- **Wi-Fi**: an on/off switch and the networks in range, the connected and
+  saved ones first. Click to connect or disconnect; a new secured network
+  asks for its password (a blisslaunch prompt). Right-click forgets a saved
+  network.
+- **Bluetooth**: on/off, a scan button, then your paired devices with their
+  battery level, and nearby ones while scanning. Click connects or
+  disconnects, or pairs a new device, then trusts and connects it.
+  Right-click forgets a device.
+
+Lists longer than the panel scroll with the wheel. Wi-Fi goes through
+`nmcli` and Bluetooth through BlueZ, so you need NetworkManager and
+bluetoothd running.
 
 The player panel shows the cover (when the player gives a local file), title,
 artist and album, and a progress bar: click or drag it to jump there, or scroll over
@@ -182,7 +225,8 @@ Everything on it answers the pointer:
 | Workspaces | go there | | next / previous |
 | Brightness | read it again from the monitor | | ±5% |
 | Volume | sound panel (middle: mute) | pavucontrol | ±5% |
-| Network | show IP | nm-connection-editor | show IP |
+| Network | network panel (middle: show IP) | nm-connection-editor | show IP |
+| Bluetooth | network panel | | |
 | The song (MPRIS: Spotify, browsers, mpv...) | player panel; pointing at it shows previous / play-pause / next buttons | next track (middle: play / pause) | that app's volume |
 | Recording dot and time | stop and save | | |
 | Recording mic | mute / unmute it in the recording | | |
@@ -281,6 +325,9 @@ Firefox), and the apps you launch most rise to the top.
 - `blisslaunch --keys` (Mod+/) is a cheat sheet: every bind in your config as
   written, Mod shown as Super. Typing finds one by its keys or what it does;
   Enter runs it on the window you were in
+- `blisslaunch --password PROMPT` asks for a secret, shown as squares, and
+  prints it when you press Enter (exits 1 on Escape). The network panel uses
+  it for Wi-Fi passwords
 
 Launch counts are kept in `~/.local/state/blisswm/launch-history`.
 
@@ -349,6 +396,10 @@ A wrong password shakes it and turns it the theme's urgent colour; caps lock
 is pointed out. It uses ext-session-lock, so blisswm shows nothing else until
 it unlocks, and stays locked if it crashes.
 
+While something plays, a card under the field shows its cover, title and
+artist, with previous, play/pause and next buttons you can click. The media
+keys and the volume keys work too, though nothing else does while locked.
+
 `blisslock -f` goes to the background once the screen is locked, for idle
 daemons and before-sleep hooks (`swayidle ... before-sleep 'blisslock -f'`).
 
@@ -359,6 +410,40 @@ wiped after each try. `make install` puts its PAM file in
 If it ever won't unlock: Ctrl+Alt+F3, log in, and run
 `WAYLAND_DISPLAY=wayland-0 blisslock` (or swaylock); a new locker takes over
 the lock, and you unlock that one.
+
+## The suite: blisssettings
+
+`blisssettings` (Mod+comma, or Settings at the top of the bar's power menu) is
+the settings window. Every change applies at once and is written into your
+`blisswm.conf` in place: the line is replaced, with its alignment and comment
+kept, or added to its block. So the config file stays the one place your
+settings live, and you can still edit it by hand. A change that would make the
+config invalid isn't written; the window says why at the bottom.
+
+- **Appearance**: every theme as a small desktop in its colours; the wallpaper
+  (the picker, Random, and how it fits); the pointer theme and size (apps
+  follow too); whether apps follow the theme.
+- **Windows**: layout, master size and count, gaps, border, blur, shadows,
+  animations, opacity and dimming, focus follows mouse, habits, session
+  restore, GameMode and tearing.
+- **Displays**: your monitors drawn as you arrange them. Drag one to move it
+  (it snaps to the others' edges); for the chosen one, resolution and refresh
+  rate, scale, rotation and adaptive sync. Apply writes `output` blocks, and
+  unless you press Keep within 15 seconds it goes back by itself, so a mode
+  your screen can't show undoes itself. Below: the monitor's brightness (over
+  DDC/CI, with ddcutil), and night light with its warmth.
+- **Sound**: which speakers or headphones and which microphone, with volume and
+  mute, through `pactl`.
+- **Default apps**: the terminal Mod+Return opens, and the browser, file
+  manager, text editor, picture, video and music players, PDF viewer, archive
+  manager and mail app (through `xdg-mime`). Each list has the installed apps
+  that say they open that kind of file.
+- **Keyboard & mouse**: your keyboard layouts (add from every layout xkb knows,
+  remove with ×), the key that switches between them, key repeat, and the
+  pointer's speed, acceleration, natural scrolling and tap to click.
+
+`blisssettings displays` (or `appearance`, `windows`, `sound`, `apps`,
+`input`, `about`) opens on that page.
 
 ## Logging in
 
@@ -622,8 +707,9 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 | `theme NAME`, `theme save NAME` | Switch theme until the config changes; `save` also writes it into the config |
 | `cursor NAME [SIZE]`, `cursor save NAME [SIZE]` | Switch the cursor theme the same way |
 | `habits list`, `habits forget APP\|all` | What blisswm has learned about where apps go, and starting an app (or all) over |
+| `config set BLOCK KEY VALUE [-- KEY VALUE]...`, `config unset BLOCK KEY` | Write settings into the config in place, then reload; what blisssettings uses. BLOCK is `general`, `input/keyboard`, `output:DP-1`, or `.` for the top level. Nothing is written unless the result loads |
 | `reload`, `quit` | |
-| `get windows\|focused\|workspaces\|outputs\|keyboard\|theme\|themes\|cursor\|binds\|version` | Query state as JSON (`themes`: every theme the picker can show; `binds`: every bind line as written) |
+| `get windows\|focused\|workspaces\|outputs\|keyboard\|theme\|themes\|cursor\|binds\|config\|version` | Query state as JSON (`themes`: every theme the picker can show; `binds`: every bind line as written; `config`: the settings blisswm runs with) |
 
 ```
 blissctl workspace 3
@@ -649,9 +735,10 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 | Mod+` | Drop-down terminal |
 | Mod+F3 | Night light on/off |
 | Mod+/ | Every keybind, searchable |
+| Mod+comma | Settings |
 | Mod+Alt+r / Mod+Alt+m | Start or stop recording the screen / mic in the recording on or off |
 | Alt+Tab / Alt+Shift+Tab | Switch windows, across workspaces |
-| Mod+d | Launcher (rofi) |
+| Mod+d | Launcher |
 | Mod+q | Close window |
 | Mod+j / Mod+k | Focus next / previous |
 | Mod+Shift+j / Mod+Shift+k | Swap with next / previous |

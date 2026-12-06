@@ -6,8 +6,8 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
-/* Panels: the calendar, the notification history, the power menu and the
- * media player, and the sound panel. Each
+/* Panels: the calendar, the notification history, the power menu, the
+ * media player, the sound panel and the network panel. Each
  * is one xdg popup hanging under the module that opened it, its right edge
  * on the module's, drawn like the tray menus: square, bar colours, a
  * hairline border. The popup grab closes it when you click elsewhere;
@@ -19,6 +19,7 @@ static const struct panel_kind *kinds[] = {
 	[PANEL_POWER] = &power_panel,
 	[PANEL_MEDIA] = &media_panel,
 	[PANEL_SOUND] = &sound_panel,
+	[PANEL_NETWORK] = &network_panel,
 };
 
 static struct panel_state {

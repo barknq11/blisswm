@@ -31,6 +31,7 @@ enum module {
 	MOD_MEDIA,  /* what's playing: play/pause, next, previous */
 	MOD_RECORD, /* a screen recording: click stops it */
 	MOD_REC_MIC, /* its microphone: click mutes or unmutes it */
+	MOD_BLUETOOTH, /* shown while a device is connected */
 };
 
 #define MAX_TRAY_ITEMS 24
@@ -163,7 +164,10 @@ void menu_pointer_leave(void);
 void menu_pointer_button(uint32_t button, uint32_t state);
 
 /* panel.c: popups under the bar's modules */
-enum panel_id { PANEL_NONE, PANEL_CALENDAR, PANEL_HISTORY, PANEL_POWER, PANEL_MEDIA, PANEL_SOUND };
+enum panel_id {
+	PANEL_NONE, PANEL_CALENDAR, PANEL_HISTORY, PANEL_POWER, PANEL_MEDIA, PANEL_SOUND,
+	PANEL_NETWORK,
+};
 struct panel_kind {
 	void (*open)(void);  /* optional */
 	void (*close)(void); /* optional */
@@ -176,7 +180,7 @@ struct panel_kind {
 	void (*drag)(double x, double y); /* optional: moved with it held down */
 };
 extern const struct panel_kind calendar_panel, history_panel, power_panel, media_panel,
-	sound_panel;
+	sound_panel, network_panel;
 
 /* sound.c: the sound panel; audio.c tells it the sound server changed */
 void sound_changed(void);
@@ -281,6 +285,67 @@ cairo_surface_t *tray_icon(struct tray_item *it, int size);
 struct sd_bus *tray_bus(void);
 void tray_activate(struct tray_item *it, struct bar_output *o, int cell_x, uint32_t button);
 void tray_scroll(struct tray_item *it, int steps);
+
+/* proc.c: shell scripts in the background, their output when they end */
+#define MAX_PROCS 4
+typedef void (*proc_done)(int status, char *out, void *data);
+bool proc_run(const char *script, const char *const args[], proc_done done, void *data);
+int proc_fd(int slot);
+void proc_readable(int slot);
+
+/* wifi.c: wired and Wi-Fi through nmcli */
+#define MAX_WIFI 32
+#define MAX_WIRED 4
+struct wifi_net {
+	char ssid[64];
+	int signal; /* 0-100 */
+	bool secured, active, saved;
+};
+struct wired_dev {
+	char dev[32], conn[64];
+	bool connected, unplugged, connecting;
+};
+void wifi_refresh(const char *rescan); /* "no", "auto" or "yes" */
+void wifi_refresh_now(void);
+bool wifi_hw(void);
+bool wifi_enabled(void);
+int wifi_count(void);
+const struct wifi_net *wifi_net(int i);
+int wired_count(void);
+const struct wired_dev *wired_dev(int i);
+const char *wifi_busy(void);
+void wifi_set_enabled(bool on);
+void wifi_activate(int i);
+void wifi_forget(int i);
+void wired_connect(int i);
+
+/* bluetooth.c: BlueZ over the system bus */
+#define MAX_BT 48
+enum bt_busy { BT_IDLE, BT_CONNECTING, BT_DISCONNECTING, BT_PAIRING };
+struct bt_device {
+	char path[96], name[128], real_name[128], icon[48], address[24];
+	bool paired, connected, trusted, has_rssi;
+	int rssi, battery; /* battery -1 if unknown */
+	time_t seen;
+	enum bt_busy busy;
+};
+int bt_init(void); /* the bus fd, or -1 */
+short bt_events(void);
+void bt_dispatch(void);
+bool bt_present(void);
+bool bt_powered(void);
+bool bt_discovering(void);
+int bt_list(const struct bt_device **out, int max);
+bool bt_connected_summary(char *label, size_t len);
+void bt_set_powered(bool on);
+void bt_scan(bool on);
+void bt_activate(const struct bt_device *d);
+void bt_forget(const struct bt_device *d);
+
+/* netpanel.c: the network panel */
+void netpanel_changed(void);
+int netpanel_tick_fd(void);
+void netpanel_tick(void);
 
 /* net.c: netlink tells us when links, addresses or routes change */
 int net_init(void);

@@ -1,0 +1,63 @@
+# GitHub Actions: builds the packages on a v* tag and makes a release.
+# To use it, move it to .github/workflows/release.yml (pushing that needs a
+# token with the `workflow` scope: gh auth refresh -s workflow).
+
+name: release
+
+# A tag like v0.1.0 builds the Arch, Debian and Fedora packages and puts
+# them on a GitHub release. Run it by hand to only build them (they're
+# kept as the run's artifacts).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.name || matrix.distro }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            image: archlinux:latest
+          - distro: debian
+            image: debian:trixie
+          - distro: fedora
+            name: fedora-44
+            image: fedora:44
+          - distro: fedora
+            name: fedora-45
+            image: fedora:45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the package
+        run: packaging/${{ matrix.distro }}/ci.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name || matrix.distro }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: blisswm ${{ github.ref_name }}
+          body_path: packaging/release-notes.md
+          files: dist/*
