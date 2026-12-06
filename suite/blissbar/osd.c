@@ -124,6 +124,8 @@ static void create(void) {
 }
 
 static const char *icon(void) {
+	if (osd.kind == OSD_NIGHTLIGHT)
+		return osd.value ? "\xef\x80\xbd" : "\xee\x94\x98"; /* nightlight, light_mode */
 	if (osd.kind == OSD_BRIGHTNESS)
 		return osd.value < 34 ? "\xee\x86\xad" : osd.value < 67 ? "\xee\x86\xae" : "\xee\x86\xac";
 	if (osd.muted)
@@ -168,6 +170,13 @@ static void draw(cairo_t *cr, double alpha) {
 	struct color fg = osd.muted ? th->muted : th->text;
 	int x = 16;
 	x += show_text(cr, icon_font, icon(), x, fg, false, true) + 14;
+	if (osd.kind == OSD_NIGHTLIGHT) {
+		show_text(cr, font, osd.value ? "Night light on" : "Night light off", x, fg,
+			false, false);
+		cairo_pop_group_to_source(cr);
+		cairo_paint_with_alpha(cr, alpha);
+		return;
+	}
 	char num[16];
 	if (osd.muted && osd.kind == OSD_VOLUME)
 		snprintf(num, sizeof(num), "mute");

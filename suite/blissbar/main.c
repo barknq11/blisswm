@@ -92,13 +92,18 @@ static void handle_event(struct json *event, void *data) {
 		load_keyboard(json_get(event, "keyboard"));
 		return;
 	}
+	if (!strcmp(name, "nightlight")) {
+		/* Just a brief note: the warmth itself says it's on */
+		osd_show(OSD_NIGHTLIGHT, json_bool(json_get(event, "on"), false), false);
+		return;
+	}
 	if (!strcmp(name, "reload"))
 		need_theme = true;
 	need_workspaces = true;
 }
 
 static void ipc_connect(void) {
-	bar.ipc_fd = bliss_subscribe("workspace window reload keyboard");
+	bar.ipc_fd = bliss_subscribe("workspace window reload keyboard nightlight");
 	if (bar.ipc_fd >= 0) {
 		load_theme();
 		load_workspaces();

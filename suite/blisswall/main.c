@@ -84,9 +84,13 @@ static bool parse_mode(const char *s, enum mode *out) {
 
 /* ---- paths ---- */
 
+/* One per Wayland display, so a nested blisswm gets its own wallpaper */
 static void socket_path(char *out, size_t len) {
-	const char *dir = getenv("XDG_RUNTIME_DIR");
-	snprintf(out, len, "%s/blisswall.sock", dir ? dir : "/tmp");
+	const char *dir = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
+	if (!display || !*display)
+		display = "wayland-0";
+	const char *base = strrchr(display, '/');
+	snprintf(out, len, "%s/blisswall-%s.sock", dir ? dir : "/tmp", base ? base + 1 : display);
 }
 
 static void state_path(char *out, size_t len) {

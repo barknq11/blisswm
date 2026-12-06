@@ -147,6 +147,48 @@ static bool cmd_spawn(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* switcher next|prev: Alt+Tab through every window */
+static bool cmd_switcher(struct cmd_ctx *ctx) {
+	const char *arg = ctx->argc > 1 ? ctx->argv[1] : "next";
+	if (!strcmp(arg, "next"))
+		switcher_step(1);
+	else if (!strcmp(arg, "prev"))
+		switcher_step(-1);
+	else
+		return fail(ctx, "switcher wants next or prev", NULL);
+	return true;
+}
+
+/* nightlight [on|off|toggle]: warm the screen, or stop */
+static bool cmd_nightlight(struct cmd_ctx *ctx) {
+	const char *arg = ctx->argc > 1 ? ctx->argv[1] : "toggle";
+	if (!strcmp(arg, "on"))
+		nightlight_set(true);
+	else if (!strcmp(arg, "off"))
+		nightlight_set(false);
+	else if (!strcmp(arg, "toggle"))
+		nightlight_set(!nightlight_on());
+	else
+		return fail(ctx, "nightlight wants on, off or toggle", NULL);
+	sb_printf(ctx->result, "{\"on\":%s}", nightlight_on() ? "true" : "false");
+	return true;
+}
+
+/* scratchpad NAME COMMAND: show or hide the drop-down NAME, starting COMMAND
+ * if it isn't open */
+static bool cmd_scratchpad(struct cmd_ctx *ctx) {
+	if (ctx->argc < 3)
+		return fail(ctx, "scratchpad wants a name and a command", NULL);
+	const char *name = ctx->argv[1];
+	if (strlen(name) >= SCRATCH_NAME_MAX)
+		return fail(ctx, "scratchpad name too long: %s", name);
+	/* The raw command after the name, quoting intact */
+	const char *cmd = ctx->rest + strlen(name);
+	while (isspace((unsigned char)*cmd))
+		cmd++;
+	return scratchpad_toggle(name, cmd);
+}
+
 static bool cmd_close(struct cmd_ctx *ctx) {
 	struct bliss_toplevel *t = focused_toplevel();
 	if (t)
@@ -717,6 +759,9 @@ static const struct {
 	bool (*fn)(struct cmd_ctx *ctx);
 } commands[] = {
 	{"spawn", cmd_spawn},
+	{"scratchpad", cmd_scratchpad},
+	{"nightlight", cmd_nightlight},
+	{"switcher", cmd_switcher},
 	{"close", cmd_close},
 	{"focus", cmd_focus},
 	{"swap", cmd_swap},

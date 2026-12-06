@@ -136,6 +136,11 @@ build/%-protocol.h: protocols/%.xml | build
 build:
 	mkdir -p build
 
+# Try this build in a window inside your session: Alt is the modifier there,
+# and the suite programs come from this tree. Close the window to quit.
+try: all
+	env -u BLISSWM_SOCKET PATH="$(CURDIR):$$PATH" ./blisswm
+
 clean:
 	rm -rf build blisswm blissctl blissbar blissnotify blisslaunch blisswall blissshot blisslock blisstheme
 
@@ -177,4 +182,4 @@ uninstall:
 		$(DESTDIR)$(PREFIX)/share/xdg-desktop-portal/blisswm-portals.conf
 	rm -rf $(DESTDIR)$(PREFIX)/share/blisswm
 
-.PHONY: all clean install uninstall
+.PHONY: all clean install uninstall try

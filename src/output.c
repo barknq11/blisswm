@@ -29,7 +29,21 @@ static void output_frame(struct wl_listener *listener, void *data) {
 
 	/* The scene only renders when something is damaged, so an idle desktop
 	 * costs nothing here */
-	if (!output_wants_tearing(o)) {
+	if (o->gamma_dirty) {
+		/* Night light switched: the monitor's gamma ramp changes with this
+		 * frame, and stays until it switches again */
+		o->gamma_dirty = false;
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		if (wlr_scene_output_build_state(o->scene_output, &state, NULL)) {
+			wlr_output_state_set_color_transform(&state,
+				nightlight_transform(wlr_output_get_gamma_size(o->wlr_output)));
+			if (!wlr_output_commit_state(o->wlr_output, &state))
+				wlr_log(WLR_ERROR, "%s won't take a gamma ramp (%zu long), so no night light there",
+					o->wlr_output->name, wlr_output_get_gamma_size(o->wlr_output));
+		}
+		wlr_output_state_finish(&state);
+	} else if (!output_wants_tearing(o)) {
 		wlr_scene_output_commit(o->scene_output, NULL);
 	} else if (wlr_scene_output_needs_frame(o->scene_output)) {
 		/* A fullscreen game asked to flip immediately instead of waiting
@@ -84,7 +98,8 @@ static void output_destroy(struct wl_listener *listener, void *data) {
 	wl_list_for_each(t, &server.toplevels, link) {
 		if (t->output == o) {
 			t->output = fallback;
-			if (fallback)
+			/* A slid-away drop-down stays out of sight */
+			if (fallback && t->workspace != SCRATCH_HIDDEN)
 				t->workspace = fallback->workspace;
 		}
 	}
@@ -362,6 +377,8 @@ void output_new(struct wl_listener *listener, void *data) {
 	o->nmaster = config.nmaster;
 	wlr_output->data = o;
 
+	/* A monitor plugged in at night starts warm too */
+	o->gamma_dirty = nightlight_on();
 	o->frame.notify = output_frame;
 	wl_signal_add(&wlr_output->events.frame, &o->frame);
 	o->request_state.notify = output_request_state;

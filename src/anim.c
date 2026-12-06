@@ -51,15 +51,11 @@ static struct wlr_box lerp_box(struct wlr_box a, struct wlr_box b, float e) {
 
 /* ---- drawing a window at a box ---- */
 
-static void set_buffer_alpha(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
-	wlr_scene_buffer_set_opacity(buffer, *(float *)data);
-}
-
 static void apply_alpha(struct bliss_toplevel *t, float alpha) {
 	t->alpha = alpha;
-	/* X11 windows get their surface only once they're associated */
-	if (t->surface)
-		wlr_scene_node_for_each_buffer(&t->surface->node, set_buffer_alpha, &alpha);
+	/* Times the window's own opacity. X11 windows get their surface only
+	 * once they're associated. */
+	toplevel_update_opacity(t);
 	/* The shadow fades with it */
 	effects_toplevel_update(t);
 }
@@ -138,6 +134,25 @@ void anim_open(struct bliss_toplevel *t) {
 	from.x = to.x + (to.width - from.width) / 2;
 	from.y = to.y + (to.height - from.height) / 2;
 	start(t, from, to, 0, 1);
+}
+
+/* A drop-down slides down from the top of its output, and back up out of
+ * sight; it's on no workspace by then, so it's hidden once it's gone */
+void anim_drop(struct bliss_toplevel *t, bool in) {
+	if (!animates(t) || !t->output) {
+		if (!in && !toplevel_visible(t))
+			wlr_scene_node_set_enabled(&t->scene->node, false);
+		return;
+	}
+	struct wlr_box above = t->geom;
+	above.y = t->output->box.y - t->geom.height;
+	if (in) {
+		start(t, above, t->geom, 1, 1);
+	} else {
+		wlr_scene_node_set_enabled(&t->scene->node, true);
+		start(t, t->shown, above, t->alpha, t->alpha);
+		t->anim.hide_when_done = true;
+	}
 }
 
 /* Workspaces slide: the old one out one side, the new one in the other */

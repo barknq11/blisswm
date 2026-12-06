@@ -183,7 +183,7 @@ static bool process_command(pid_t pid, char *out, size_t len) {
 	return o > 0;
 }
 
-static pid_t toplevel_pid(struct bliss_toplevel *t) {
+pid_t toplevel_pid(struct bliss_toplevel *t) {
 	if (t->x11)
 		return t->xwayland->pid;
 	pid_t pid = 0;
@@ -241,7 +241,7 @@ static bool skip_command(const char *cmd) {
 }
 
 static bool savable(struct bliss_toplevel *t) {
-	if (!t->mapped || t->unmanaged || toplevel_is_transient(t))
+	if (!t->mapped || t->unmanaged || toplevel_is_transient(t) || t->scratch[0])
 		return false;
 	const char *app = toplevel_app_id(t);
 	if (!app || !*app || strchr(app, '\t') || strchr(app, '\n'))

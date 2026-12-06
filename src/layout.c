@@ -266,9 +266,30 @@ static bool dims(struct bliss_toplevel *t) {
 		t != focused_toplevel() && !toplevel_inhibits_idle(t);
 }
 
+/* Focused windows stay solid for reading; the rest let the blurred wallpaper
+ * through a little. Never fullscreen ones, or one playing a video. */
+float toplevel_opacity(struct bliss_toplevel *t) {
+	if (t->fullscreen || t->unmanaged || toplevel_inhibits_idle(t))
+		return 1;
+	return t == focused_toplevel() ? config.opacity : config.inactive_opacity;
+}
+
+static void set_buffer_opacity(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	wlr_scene_buffer_set_opacity(buffer, *(float *)data);
+}
+
+/* Also after commits: a new subsurface starts out solid */
+void toplevel_update_opacity(struct bliss_toplevel *t) {
+	if (!t->surface)
+		return;
+	float a = t->alpha * toplevel_opacity(t);
+	wlr_scene_node_for_each_buffer(&t->surface->node, set_buffer_opacity, &a);
+}
+
 void toplevel_update_dim(struct bliss_toplevel *t) {
 	if (!t->scene)
 		return;
+	toplevel_update_opacity(t);
 	bool on = dims(t);
 	if (!on && !t->dim)
 		return;
@@ -334,12 +355,19 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 	t->floating = toplevel_wants_floating(t);
 	t->fullscreen = toplevel_wants_fullscreen(t);
 	/* Coming back from the last session: where it was then */
-	bool restored = session_place(t);
+	bool scratch = scratchpad_claim(t);
+	bool restored = !scratch && session_place(t);
 	apply_rules(t);
+	/* A drop-down asked for with `scratchpad`: floating, at the top */
+	if (scratch) {
+		t->floating = true;
+		t->fullscreen = false;
+		t->workspace = o ? o->workspace : 0;
+	}
 	bool floating = t->floating, fullscreen = t->fullscreen;
 	t->floating = t->fullscreen = false;
 	/* Opening floating: where you last left this app, if anywhere */
-	if (floating && !restored)
+	if (floating && !restored && !scratch)
 		float_place_new(t);
 	if (floating)
 		toplevel_set_floating(t, true);
@@ -347,8 +375,12 @@ void toplevel_mapped(struct bliss_toplevel *t) {
 		toplevel_set_fullscreen(t, true);
 
 	arrange(o);
-	if (toplevel_visible(t))
-		anim_open(t);
+	if (toplevel_visible(t)) {
+		if (scratch)
+			anim_drop(t, true);
+		else
+			anim_open(t);
+	}
 	foreign_toplevel_map(t);
 	ipc_event_window("window_open", t);
 	/* A rule may have sent it to a workspace that isn't showing */
@@ -381,6 +413,7 @@ void toplevel_unmapped(struct bliss_toplevel *t) {
 	foreign_toplevel_unmap(t);
 	arrange(t->output);
 	overview_window_gone(t);
+	switcher_window_gone(t);
 	if (was_focused)
 		focus(focus_top(t->output));
 	pointer_refocus();

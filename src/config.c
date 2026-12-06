@@ -478,6 +478,9 @@ static void config_defaults(struct bliss_config *c) {
 		.gaps_outer = 10,
 		.mfact = 0.55f,
 		.dim_inactive = 0.08f,
+		.nightlight_temperature = 4000,
+		.opacity = 1.0f,
+		.inactive_opacity = 0.92f,
 		.nmaster = 1,
 		.focus_follows_mouse = true,
 		.blur = true,
@@ -514,6 +517,14 @@ static bool parse_general(struct bliss_config *c, struct node *b, char **err) {
 		} else if (!strcmp(k, "dim_inactive")) {
 			ok = parse_float(n, 0, 0.6, &f, err);
 			c->dim_inactive = f;
+		} else if (!strcmp(k, "nightlight_temperature")) {
+			ok = parse_int(n, 1000, 6500, &c->nightlight_temperature, err);
+		} else if (!strcmp(k, "opacity")) {
+			ok = parse_float(n, 0.5, 1, &f, err);
+			c->opacity = f;
+		} else if (!strcmp(k, "inactive_opacity")) {
+			ok = parse_float(n, 0.5, 1, &f, err);
+			c->inactive_opacity = f;
 		} else if (!strcmp(k, "master_count"))
 			ok = parse_int(n, 0, 16, &c->nmaster, err);
 		else if (!strcmp(k, "layout")) {
@@ -1070,6 +1081,8 @@ static void config_apply(struct bliss_config *next, char *next_theme_path) {
 
 	apply_colors();
 	dim_update_all();
+	if (nightlight_on())
+		nightlight_refresh(); /* the temperature may have changed */
 	effects_apply();
 	input_apply_config();
 	outputs_apply_config();
@@ -1357,10 +1370,26 @@ void config_init(const char *path) {
 
 }
 
+/* A nested blisswm (one in a window, for trying a build) starts only the
+ * suite's own bar and wallpaper: a second notification daemon, idle daemon or
+ * polkit agent would fight the real session's, or lock it */
+static bool runs_nested(const char *cmd) {
+	const char *keep[] = {"blissbar", "blisswall"};
+	const char *base = strrchr(cmd, '/');
+	base = base ? base + 1 : cmd;
+	for (size_t i = 0; i < LENGTH(keep); i++) {
+		size_t n = strlen(keep[i]);
+		if (!strncmp(base, keep[i], n) && (base[n] == '\0' || base[n] == ' '))
+			return true;
+	}
+	return false;
+}
+
 /* exec lines run once per session, not on reload, and come back if they crash */
 void config_run_execs(void) {
 	for (size_t i = 0; i < config.nexecs; i++)
-		supervise_spawn(config.execs[i]);
+		if (!server.nested || runs_nested(config.execs[i]))
+			supervise_spawn(config.execs[i]);
 }
 
 void config_finish(void) {

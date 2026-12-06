@@ -50,8 +50,12 @@ sharing) and the fonts JetBrainsMono Nerd Font and Material Symbols Outlined.
 
 From a TTY: `./blisswm`
 
-Nested inside another Wayland or X11 session (for development): `./blisswm -s foot`.
-When nested, the modifier is **Alt** instead of Super so the host session keeps its shortcuts.
+Nested inside another Wayland or X11 session (for development): `./blisswm -s foot`,
+or `make try`, which builds and runs this tree's blisswm and suite in a window, so
+a change can be tried without logging out. When nested, the modifier is **Alt**
+instead of Super so the host session keeps its shortcuts, and of the `exec` lines
+only `blissbar` and `blisswall` run: a second notification daemon, idle daemon or
+polkit agent would clash with the real session's.
 
 Options: `-c <file>` config file, `-s <cmd>` startup command, `-d` debug logging, `-v` version.
 
@@ -89,6 +93,8 @@ pixels.
 A window alone on its workspace fills it, with no gaps and no border; they
 come back with a second window, when there's something to separate.
 Unfocused windows darken a little (`dim_inactive 0.08`, 0 turns it off),
+and let a little of the blurred wallpaper through (`inactive_opacity 0.92`;
+`opacity` is the focused window's, solid by default so text reads as usual),
 except fullscreen ones and one playing a video or in a call. A fullscreen
 window on screen also keeps idle tools (hypridle, swayidle) from dimming or
 locking, whether or not the game asks.
@@ -369,7 +375,7 @@ rule title "Steam*"  { workspace 5 }
 | Section | Settings |
 |---|---|
 | `theme NAME` | everforest (the default) or any theme listed under Themes, or your own |
-| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session`, `theme_apps`, `dim_inactive` |
+| `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session`, `theme_apps`, `dim_inactive`, `opacity`, `inactive_opacity`, `nightlight_temperature` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
@@ -504,6 +510,9 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 | Command | |
 |---|---|
 | `spawn CMD` | Run a shell command |
+| `switcher next\|prev` | Alt+Tab: step through every window on every workspace, most recent first, while the modifier is held; letting go switches, going to the window's workspace if it's on another. A quick tap swaps to the previous window without drawing anything; held, a row of live pictures shows which one is picked. Escape cancels, arrows, Return, the mouse wheel and a click on a picture work too, and ` steps back (handy when Alt+Shift switches keyboard layouts, which keeps Alt+Shift+Tab from ever arriving) |
+| `nightlight [on\|off\|toggle]` | Warm the screen to `nightlight_temperature` (4000K) through the monitor's gamma ramp; toggles with no argument. The bar shows a brief note, nothing stays on screen |
+| `scratchpad NAME CMD` | Show or hide the drop-down NAME, starting CMD the first time. It slides down from the top onto the workspace you're on; you can move or resize it and it keeps that. The window is recognised by its process, or by an app_id equal to NAME |
 | `close` | Close the focused window |
 | `focus DIR`, `swap DIR`, `zoom` | Move focus, swap windows, swap with master. DIR is `next`, `prev` (tiling order) or `left`, `right`, `up`, `down` (on screen) |
 | `master_ratio +0.05\|-0.05\|0.6` | Adjust or set the master area |
@@ -528,7 +537,7 @@ blissctl get windows
 blissctl subscribe workspace focus
 ```
 
-`subscribe [workspace window focus reload output]` keeps the connection open and
+`subscribe [workspace window focus reload output keyboard nightlight]` keeps the connection open and
 prints one JSON event per line, for bars and scripts.
 
 The socket is `$XDG_RUNTIME_DIR/blisswm-$WAYLAND_DISPLAY.sock`, also exported to
@@ -543,6 +552,9 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 | Keys | Action |
 |---|---|
 | Mod+Return | Terminal (alacritty) |
+| Mod+` | Drop-down terminal |
+| Mod+F3 | Night light on/off |
+| Alt+Tab / Alt+Shift+Tab | Switch windows, across workspaces |
 | Mod+d | Launcher (rofi) |
 | Mod+q | Close window |
 | Mod+j / Mod+k | Focus next / previous |

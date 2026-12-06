@@ -41,6 +41,10 @@ static void activate_toplevel(struct bliss_toplevel *t) {
 	if (!t->mapped || t->unmanaged || !t->output)
 		return;
 	struct bliss_output *o = t->output;
+	if (t->workspace == SCRATCH_HIDDEN) {
+		scratchpad_show(t);
+		return;
+	}
 	if (o->workspace != t->workspace) {
 		o->workspace = t->workspace;
 		arrange(o);

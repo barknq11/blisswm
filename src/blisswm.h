@@ -24,6 +24,8 @@
 #include <scenefx/types/wlr_scene.h>
 
 #define NUM_WORKSPACES 10
+#define SCRATCH_HIDDEN (-1) /* workspace of a drop-down that's slid away */
+#define SCRATCH_NAME_MAX 32
 
 struct wlr_foreign_toplevel_handle_v1;
 struct wlr_ext_foreign_toplevel_handle_v1;
@@ -75,6 +77,7 @@ struct bliss_output {
 	int workspace;
 	int prev_workspace; /* for `workspace back` */
 	bool tiled_alone; /* one tiled window: it fills the usable area */
+	bool gamma_dirty; /* night light switched: set the gamma ramp next frame */
 	/* DPMS: off keeps its place and windows; on comes back in this mode */
 	bool powered;
 	struct wlr_output_mode *mode;
@@ -133,6 +136,7 @@ struct bliss_toplevel {
 	int workspace;
 	bool mapped, floating, fullscreen;
 	bool lone; /* the only tiled window on its workspace: no gaps, no border */
+	char scratch[SCRATCH_NAME_MAX]; /* a drop-down's name, "" for other windows */
 
 	struct wl_listener map;
 	struct wl_listener unmap;
@@ -325,6 +329,8 @@ struct bliss_config {
 	bool restore_session;
 	bool theme_apps; /* run `blisstheme apply` when the theme changes */
 	float dim_inactive; /* how much unfocused windows darken, 0 to 0.6 */
+	float opacity, inactive_opacity; /* of focused and unfocused windows */
+	int nightlight_temperature; /* kelvin */
 	int animation_ms;
 
 	char *theme_name;
@@ -392,11 +398,26 @@ const char *ipc_socket_path(void);
 void ipc_event_workspace(struct bliss_output *o);
 void ipc_event_output_power(struct bliss_output *o);
 void ipc_event_keyboard(void);
+void ipc_event_nightlight(void);
 void ipc_event_window(const char *event, struct bliss_toplevel *t);
 void ipc_event_reload(bool ok, const char *error);
 
 /* main.c */
 pid_t spawn(const char *cmd);
+
+/* nightlight.c: a warmer screen at night */
+bool nightlight_on(void);
+void nightlight_set(bool enable);
+void nightlight_refresh(void);
+struct wlr_color_transform *nightlight_transform(size_t n);
+void nightlight_finish(void);
+
+/* scratchpad.c: drop-down windows */
+bool scratchpad_toggle(const char *name, const char *cmd);
+bool scratchpad_claim(struct bliss_toplevel *t);
+void scratchpad_show(struct bliss_toplevel *t);
+pid_t toplevel_pid(struct bliss_toplevel *t);
+void anim_drop(struct bliss_toplevel *t, bool in);
 
 /* supervise.c: exec lines come back when they crash */
 void supervise_init(void);
@@ -492,6 +513,8 @@ int toplevel_border(struct bliss_toplevel *t);
 int outer_gap(struct bliss_output *o);
 void toplevel_update_dim(struct bliss_toplevel *t);
 void dim_update_all(void);
+float toplevel_opacity(struct bliss_toplevel *t);
+void toplevel_update_opacity(struct bliss_toplevel *t);
 bool toplevel_inhibits_idle(struct bliss_toplevel *t);
 void apply_rules(struct bliss_toplevel *t);
 void toplevel_mapped(struct bliss_toplevel *t);
@@ -547,6 +570,16 @@ void anim_finish(void);
 void anim_snapshot(struct bliss_toplevel *t, float scale, struct wlr_scene_tree *into);
 void anim_snapshot_node(struct wlr_scene_node *node, float scale, struct wlr_scene_tree *into);
 void anim_fade_tree(struct wlr_scene_node *node, float alpha);
+
+/* switcher.c: Alt+Tab through every window */
+bool switcher_active(void);
+void switcher_step(int dir);
+void switcher_modifiers(uint32_t mods);
+bool switcher_key(xkb_keysym_t sym);
+void switcher_scroll(double delta);
+void switcher_click(double x, double y);
+void switcher_window_gone(struct bliss_toplevel *t);
+void switcher_finish(void);
 
 /* overview.c: every workspace at once */
 bool overview_active(void);

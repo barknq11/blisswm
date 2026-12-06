@@ -74,6 +74,7 @@ static void toplevel_commit(struct wl_listener *listener, void *data) {
 	} else if (t->mapped) {
 		/* Window geometry can move with every commit (CSD shadows) */
 		toplevel_update_surface(t);
+		toplevel_update_opacity(t);
 	}
 }
 

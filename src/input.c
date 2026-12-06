@@ -30,6 +30,8 @@ static void keyboard_modifiers(struct wl_listener *listener, void *data) {
 	struct bliss_keyboard *kb = wl_container_of(listener, kb, modifiers);
 	wlr_seat_set_keyboard(server.seat, kb->wlr_keyboard);
 	wlr_seat_keyboard_notify_modifiers(server.seat, &kb->wlr_keyboard->modifiers);
+	/* Alt let go: the switcher picks */
+	switcher_modifiers(wlr_keyboard_get_modifiers(kb->wlr_keyboard));
 	/* Alt+Shift (or whatever the options say) switched layouts: tell the bar */
 	if (kb->wlr_keyboard->modifiers.group != last_layout) {
 		last_layout = kb->wlr_keyboard->modifiers.group;
@@ -74,6 +76,8 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
 			for (int i = 0; i < nsyms && !handled && !server.locked; i++) {
 				if (overview_active())
 					handled = overview_key(mods, syms[i]);
+				if (!handled && switcher_active())
+					handled = switcher_key(syms[i]);
 				if (!handled)
 					handled = handle_keybinding(mods, syms[i]);
 			}
@@ -587,6 +591,12 @@ static void cursor_button(struct wl_listener *listener, void *data) {
 		overview_button(event->button, event->state == WL_POINTER_BUTTON_STATE_PRESSED);
 		return;
 	}
+	/* Alt+Tab is up: a click picks a picture, and no window sees it */
+	if (switcher_active()) {
+		if (event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+			switcher_click(server.cursor->x, server.cursor->y);
+		return;
+	}
 
 	if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
 		if (server.cursor_mode != CURSOR_PASSTHROUGH) {
@@ -629,6 +639,12 @@ static void cursor_axis(struct wl_listener *listener, void *data) {
 	idle_activity();
 	if (overview_active())
 		return;
+	/* Alt+Tab is up: the wheel picks a window */
+	if (switcher_active()) {
+		if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL)
+			switcher_scroll(event->delta);
+		return;
+	}
 
 	/* Mod + wheel walks the workspaces, a notch at a time; the window
 	 * under the pointer doesn't see it */

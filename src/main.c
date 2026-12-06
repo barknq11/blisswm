@@ -248,6 +248,7 @@ static void cleanup(void) {
 	supervise_stop();
 	xwayland_finish();
 	overview_close(); /* its pictures hold client buffers too */
+	switcher_finish();
 	wl_display_destroy_clients(server.display);
 	/* Closing them all left fading snapshots holding their buffers */
 	anim_finish();
@@ -284,6 +285,7 @@ static void cleanup(void) {
 	wlr_renderer_destroy(server.renderer);
 	wl_display_destroy(server.display);
 	config_finish();
+	nightlight_finish();
 }
 
 static void usage(const char *argv0) {
