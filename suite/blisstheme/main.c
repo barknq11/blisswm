@@ -15,14 +15,21 @@
 #include "../common/ipc.h"
 #include "../common/shm.h"
 #include "../common/theme.h"
+#include "cursors.h"
 #include "cursor-shape-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 
-/* blisstheme: the theme picker, in the launcher's style. Every theme blisswm
- * can find, each tile a small desktop drawn in that theme's own colours.
+/* blisstheme: the theme picker, in the launcher's style. Two pages, Tab
+ * between them:
+ *
+ * Theme: every theme blisswm can find, each tile a small desktop drawn in
+ * that theme's own colours.
+ * Cursor: every cursor theme installed, each tile showing its arrow, hand,
+ * text beam and busy cursor; - and + change the size.
+ *
  * Enter or a click switches to it and writes it into the config, so it
- * stays; everything recolours at once, the picker too, and it stays open so
- * you can try another. Escape or a click outside closes it. */
+ * stays; everything changes at once, and the picker stays open so you can
+ * try another. Escape or a click outside closes it. */
 
 #define COLS 5
 #define ROWS 3
@@ -79,12 +86,22 @@ static struct {
 	int selected, scroll; /* scroll: first visible row */
 	char error[256];
 	double px, py, scroll_acc;
+
+	bool cursor_page; /* the second page: cursor themes */
+	char cursor_current[256];
+	int cursor_size;
+	double tab_theme[2], tab_cursor[2]; /* the page labels' x ranges, for clicks */
 } P = {.scale = 1, .repeat_fd = -1};
 
 static uint64_t now_ms(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* How many tiles the page showing has */
+static int count(void) {
+	return P.cursor_page ? cursors_count() : P.nitems;
 }
 
 /* ---- the themes ---- */
@@ -140,7 +157,7 @@ static bool load_themes(void) {
 /* ---- layout and drawing ---- */
 
 static int rows_total(void) {
-	return (P.nitems + COLS - 1) / COLS;
+	return (count() + COLS - 1) / COLS;
 }
 
 static int box_x(void) { return (P.width - BOX_W) / 2; }
@@ -156,7 +173,7 @@ static int item_at(double x, double y) {
 	for (int r = 0; r < ROWS; r++) {
 		for (int c = 0; c < COLS; c++) {
 			int i = (P.scroll + r) * COLS + c, cx, cy;
-			if (i >= P.nitems)
+			if (i >= count())
 				return -1;
 			cell(i, &cx, &cy);
 			if (x >= cx && x < cx + TILE_W && y >= cy && y < cy + TILE_H)
@@ -216,6 +233,43 @@ static void draw_tile(cairo_t *cr, const struct item *it, double x, double y) {
 	cairo_stroke(cr);
 }
 
+/* A cursor theme: its arrow, hand, text beam and busy cursor on the
+ * picker's own surface colour, the name underneath */
+static void draw_cursor_tile(cairo_t *cr, struct cursor_theme *t, double x, double y) {
+	const struct theme *th = &P.theme;
+	double body = TILE_H - LABEL_H;
+	cursors_preview(t, 32);
+	rect(cr, x, y, TILE_W, TILE_H, th->surface);
+	int slot = (TILE_W - 16) / CURSOR_SHAPES;
+	for (int i = 0; i < CURSOR_SHAPES; i++) {
+		cairo_surface_t *img = t->shapes[i];
+		if (!img)
+			continue;
+		int w = cairo_image_surface_get_width(img), h = cairo_image_surface_get_height(img);
+		double k = 32.0 / (w > h ? w : h);
+		if (k > 1)
+			k = 1;
+		cairo_save(cr);
+		cairo_translate(cr, x + 8 + i * slot + (slot - w * k) / 2, y + (body - h * k) / 2 + 2);
+		cairo_scale(cr, k, k);
+		cairo_set_source_surface(cr, img, 0, 0);
+		cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+		cairo_paint(cr);
+		cairo_restore(cr);
+	}
+	text(cr, BOLD_FONT, t->title, x + 10, y + body + LABEL_H / 2.0 - 2, TILE_W - 20, th->text);
+	theme_set_color(cr, th->border);
+	cairo_set_line_width(cr, 1);
+	cairo_rectangle(cr, x + 0.5, y + 0.5, TILE_W - 1, TILE_H - 1);
+	cairo_stroke(cr);
+}
+
+static bool is_current(int i) {
+	if (P.cursor_page)
+		return !strcmp(cursors_get(i)->name, P.cursor_current);
+	return P.items[i].current;
+}
+
 static void draw(cairo_t *cr) {
 	struct theme *th = &P.theme;
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -227,31 +281,50 @@ static void draw(cairo_t *cr) {
 	cairo_push_group(cr);
 	rect(cr, bx, by, BOX_W, BOX_H, th->bg);
 
-	/* Header: what Enter does, or what went wrong; the selected theme */
-	const char *hint = P.error[0] ? P.error : "Enter or click to use it";
+	/* Header: the two pages (Tab between them), the selected one's name,
+	 * and what Enter does or what went wrong */
+	char hint_buf[96];
+	if (P.cursor_page)
+		snprintf(hint_buf, sizeof(hint_buf), "size %d  (- +)   Enter or click to use it",
+			P.cursor_size);
+	const char *hint = P.error[0] ? P.error : P.cursor_page ? hint_buf : "Enter or click to use it";
 	int hw = text(cr, SMALL_FONT, hint, -1000, 0, 0, th->muted);
 	text(cr, SMALL_FONT, hint, bx + BOX_W - PAD - hw, by + HEADER / 2.0, 0,
 		P.error[0] ? th->urgent : th->muted);
-	int lw = text(cr, BOLD_FONT, "Theme", bx + PAD, by + HEADER / 2.0, 0, th->text);
-	if (P.nitems) {
-		const struct item *it = &P.items[P.selected];
-		char line[160];
-		snprintf(line, sizeof(line), "%s%s", it->title, it->current ? "  (in use)" : "");
-		text(cr, FONT, line, bx + PAD + lw + 12, by + HEADER / 2.0,
-			BOX_W - 3 * PAD - lw - 12 - hw, th->muted);
+	double lx = bx + PAD;
+	int tw = text(cr, BOLD_FONT, "Theme", lx, by + HEADER / 2.0, 0,
+		P.cursor_page ? th->muted : th->text);
+	P.tab_theme[0] = lx, P.tab_theme[1] = lx + tw;
+	lx += tw + 12;
+	int cw = text(cr, BOLD_FONT, "Cursor", lx, by + HEADER / 2.0, 0,
+		P.cursor_page ? th->text : th->muted);
+	P.tab_cursor[0] = lx, P.tab_cursor[1] = lx + cw;
+	/* The page you're on is underlined in the accent */
+	double *on = P.cursor_page ? P.tab_cursor : P.tab_theme;
+	rect(cr, on[0], by + HEADER / 2.0 + 10, on[1] - on[0], 2, th->accent);
+	lx += cw + 14;
+	if (count()) {
+		const char *title = P.cursor_page ? cursors_get(P.selected)->title :
+			P.items[P.selected].title;
+		char line[300];
+		snprintf(line, sizeof(line), "%s%s", title, is_current(P.selected) ? "  (in use)" : "");
+		text(cr, FONT, line, lx, by + HEADER / 2.0, bx + BOX_W - 2 * PAD - hw - lx, th->muted);
 	}
 
 	for (int r = 0; r < ROWS; r++) {
 		for (int c = 0; c < COLS; c++) {
 			int i = (P.scroll + r) * COLS + c, x, y;
-			if (i >= P.nitems)
+			if (i >= count())
 				break;
 			cell(i, &x, &y);
-			const struct item *it = &P.items[i];
-			draw_tile(cr, it, x, y);
-			if (it->current) {
+			if (P.cursor_page)
+				draw_cursor_tile(cr, cursors_get(i), x, y);
+			else
+				draw_tile(cr, &P.items[i], x, y);
+			if (is_current(i)) {
 				/* The one in use: a small square in the corner */
-				rect(cr, x + TILE_W - 14, y + 8, 6, 6, it->colors.accent);
+				rect(cr, x + TILE_W - 14, y + 8, 6, 6,
+					P.cursor_page ? th->accent : P.items[i].colors.accent);
 			}
 			if (i == P.selected) {
 				theme_set_color(cr, th->accent);
@@ -324,9 +397,9 @@ static void redraw(void) {
 /* ---- acting ---- */
 
 static void select_item(int i) {
-	if (!P.nitems)
+	if (!count())
 		return;
-	i = i < 0 ? 0 : i >= P.nitems ? P.nitems - 1 : i;
+	i = i < 0 ? 0 : i >= count() ? count() - 1 : i;
 	P.selected = i;
 	int row = i / COLS;
 	if (row < P.scroll)
@@ -336,8 +409,63 @@ static void select_item(int i) {
 	redraw();
 }
 
+/* blisswm switches its pointer and writes the config's cursor line; the
+ * apps hear about it from us */
+static void use_cursor(void) {
+	struct cursor_theme *t = cursors_get(P.selected);
+	if (!t)
+		return;
+	char command[400];
+	snprintf(command, sizeof(command), "cursor save %s %d", t->name, P.cursor_size);
+	struct json *reply = bliss_request(command);
+	P.error[0] = '\0';
+	if (!reply || !json_bool(json_get(reply, "ok"), false)) {
+		snprintf(P.error, sizeof(P.error), "%s",
+			json_str(json_get(reply, "error"), "blisswm didn't answer"));
+	} else {
+		snprintf(P.cursor_current, sizeof(P.cursor_current), "%s", t->name);
+		cursors_apply_apps(t->name, P.cursor_size);
+	}
+	json_free(reply);
+	redraw();
+}
+
+/* Bigger or smaller, through the usual cursor sizes; on at once if the
+ * selected theme is the one in use */
+static void cursor_resize(int dir) {
+	static const int sizes[] = {16, 24, 32, 40, 48, 64, 96};
+	int n = sizeof(sizes) / sizeof(sizes[0]), at = 0;
+	for (int i = 0; i < n; i++)
+		if (sizes[i] <= P.cursor_size)
+			at = i;
+	at += dir;
+	P.cursor_size = sizes[at < 0 ? 0 : at >= n ? n - 1 : at];
+	if (P.cursor_current[0] && cursors_get(P.selected) &&
+			!strcmp(cursors_get(P.selected)->name, P.cursor_current))
+		use_cursor();
+	redraw();
+}
+
+/* The other page, starting on what's in use there */
+static void switch_page(bool cursors) {
+	if (P.cursor_page == cursors)
+		return;
+	P.cursor_page = cursors;
+	P.error[0] = '\0';
+	P.selected = P.scroll = 0;
+	for (int i = 0; i < count(); i++)
+		if (is_current(i))
+			P.selected = i;
+	P.scroll = P.selected / COLS >= ROWS ? P.selected / COLS - ROWS + 1 : 0;
+	select_item(P.selected);
+}
+
 /* Switch to it and keep it: blisswm writes the config's theme line */
 static void use_selected(void) {
+	if (P.cursor_page) {
+		use_cursor();
+		return;
+	}
 	if (!P.nitems)
 		return;
 	char command[128], *name = strdup(P.items[P.selected].name);
@@ -386,7 +514,22 @@ static void handle_key(uint32_t key) {
 		select_item(0);
 		break;
 	case XKB_KEY_End:
-		select_item(P.nitems - 1);
+		select_item(count() - 1);
+		break;
+	case XKB_KEY_Tab:
+	case XKB_KEY_ISO_Left_Tab:
+		switch_page(!P.cursor_page);
+		break;
+	case XKB_KEY_minus:
+	case XKB_KEY_KP_Subtract:
+		if (P.cursor_page)
+			cursor_resize(-1);
+		break;
+	case XKB_KEY_plus:
+	case XKB_KEY_equal:
+	case XKB_KEY_KP_Add:
+		if (P.cursor_page)
+			cursor_resize(1);
 		break;
 	default:
 		break;
@@ -521,6 +664,14 @@ static void pointer_button(void *data, struct wl_pointer *p, uint32_t serial, ui
 		P.running = false;
 		return;
 	}
+	/* The page labels in the header */
+	if (P.py < box_y() + HEADER) {
+		if (P.px >= P.tab_theme[0] && P.px < P.tab_theme[1])
+			switch_page(false);
+		else if (P.px >= P.tab_cursor[0] && P.px < P.tab_cursor[1])
+			switch_page(true);
+		return;
+	}
 	int i = item_at(P.px, P.py);
 	if (i >= 0 && button == 0x110) {
 		P.selected = i;
@@ -555,7 +706,7 @@ static void pointer_frame(void *data, struct wl_pointer *p) {
 	if (moved) {
 		int first = P.scroll * COLS, last = (P.scroll + ROWS) * COLS - 1;
 		if (P.selected < first || P.selected > last)
-			P.selected = P.selected < first ? first : last < P.nitems ? last : P.nitems - 1;
+			P.selected = P.selected < first ? first : last < count() ? last : count() - 1;
 		select_item(P.selected);
 	}
 }
@@ -627,10 +778,11 @@ static void handle_signal(int sig) {
 }
 
 static void usage(void) {
-	printf("Usage: blisstheme [apply]\n\n"
-		"The theme picker: every theme blisswm can find, drawn in its own colours.\n"
-		"Arrows or the mouse choose, Enter or a click switches to it and saves it\n"
-		"in the config, Escape closes.\n\n"
+	printf("Usage: blisstheme [cursor | apply]\n\n"
+		"The theme picker: every theme blisswm can find, drawn in its own colours,\n"
+		"and (Tab, or `blisstheme cursor`) every cursor theme installed. Arrows or\n"
+		"the mouse choose, Enter or a click switches to it and saves it in the\n"
+		"config, - and + size the cursor, Escape closes.\n\n"
 		"apply   give the current theme to your apps: GTK, Qt/KDE, Alacritty,\n"
 		"        kitty, foot, rofi and VS Code (blisswm runs it when the theme\n"
 		"        changes)\n");
@@ -641,7 +793,8 @@ int apply_main(void);
 int main(int argc, char **argv) {
 	if (argc == 2 && !strcmp(argv[1], "apply"))
 		return apply_main();
-	if (argc > 1) {
+	bool cursor_page = argc == 2 && !strcmp(argv[1], "cursor");
+	if (argc > 1 && !cursor_page) {
 		usage();
 		return strcmp(argv[1], "-h") && strcmp(argv[1], "--help") ? 1 : 0;
 	}
@@ -659,6 +812,19 @@ int main(int argc, char **argv) {
 		if (P.items[i].current)
 			P.selected = i;
 	P.scroll = P.selected / COLS >= ROWS ? P.selected / COLS - ROWS + 1 : 0;
+
+	/* The cursor page: what's installed, and what blisswm is showing */
+	cursors_load();
+	P.cursor_size = 24;
+	struct json *cur = bliss_request("get cursor");
+	struct json *res = json_get(cur, "result");
+	snprintf(P.cursor_current, sizeof(P.cursor_current), "%s",
+		json_str(json_get(res, "theme"), ""));
+	if (json_num(json_get(res, "size"), 0) > 0)
+		P.cursor_size = (int)json_num(json_get(res, "size"), 24);
+	json_free(cur);
+	if (cursor_page)
+		switch_page(true);
 
 	P.display = wl_display_connect(NULL);
 	if (!P.display) {
@@ -725,6 +891,7 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 2; i++)
 		buffer_destroy(&P.buffers[i]);
 	free_items();
+	cursors_free();
 	wl_display_disconnect(P.display);
 	return 0;
 }

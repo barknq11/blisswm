@@ -267,7 +267,7 @@ static void focus_layer_at(double lx, double ly) {
 }
 
 static void set_default_cursor(void) {
-	wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
+	cursor_set_named("default");
 }
 
 /* Give pointer focus to whatever is under the cursor, without moving
@@ -329,7 +329,7 @@ void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t
 			server.cursor_mode = CURSOR_TILE_MOVE;
 			/* Above the other tiles while it follows the cursor */
 			wlr_scene_node_reparent(&t->scene->node, server.layers[LAYER_FLOAT]);
-			wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "grabbing");
+			cursor_set_named("grabbing");
 		} else {
 			server.cursor_mode = CURSOR_TILE_RESIZE;
 			server.grab_x = server.cursor->x;
@@ -355,7 +355,7 @@ void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t
 			} else {
 				server.grab_above = server.grab_below = NULL; /* alone */
 			}
-			wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "all-scroll");
+			cursor_set_named("all-scroll");
 		}
 		wlr_seat_pointer_clear_focus(server.seat);
 		return;
@@ -366,15 +366,14 @@ void begin_interactive(struct bliss_toplevel *t, enum cursor_mode mode, uint32_t
 	if (mode == CURSOR_MOVE) {
 		server.grab_x = server.cursor->x - t->geom.x;
 		server.grab_y = server.cursor->y - t->geom.y;
-		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "grabbing");
+		cursor_set_named("grabbing");
 	} else {
 		double ex = t->geom.x + ((edges & WLR_EDGE_RIGHT) ? t->geom.width : 0);
 		double ey = t->geom.y + ((edges & WLR_EDGE_BOTTOM) ? t->geom.height : 0);
 		server.grab_x = server.cursor->x - ex;
 		server.grab_y = server.cursor->y - ey;
 		server.resize_edges = edges;
-		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr,
-			wlr_xcursor_get_resize_name(edges));
+		cursor_set_named(wlr_xcursor_get_resize_name(edges));
 	}
 	wlr_seat_pointer_clear_focus(server.seat);
 }
@@ -672,14 +671,63 @@ static void cursor_frame(struct wl_listener *listener, void *data) {
 	wlr_seat_pointer_notify_frame(server.seat);
 }
 
+/* Show one of the theme's cursors by name, remembering which */
+void cursor_set_named(const char *name) {
+	snprintf(server.cursor_name, sizeof(server.cursor_name), "%s", name);
+	wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, name);
+}
+
+/* XCURSOR_THEME and XCURSOR_SIZE as blisswm found them, for a config
+ * without a cursor line */
+static char env_theme[128];
+static int env_size = 24;
+
+/* The config's cursor theme, now: our own pointer, Xwayland's, and what new
+ * apps are told. Cursors drawn by name (cursor-shape clients, most of
+ * them today) change at once. */
+void cursor_theme_apply(void) {
+	const char *theme = config.cursor_theme ? config.cursor_theme :
+		env_theme[0] ? env_theme : NULL;
+	int size = config.cursor_size > 0 ? config.cursor_size : env_size;
+	struct wlr_xcursor_manager *old = server.cursor_mgr;
+	bool same_theme = old && ((!theme && !old->name) ||
+		(theme && old->name && !strcmp(theme, old->name)));
+	if (same_theme && old->size == (uint32_t)size)
+		return;
+
+	struct wlr_xcursor_manager *mgr = wlr_xcursor_manager_create(theme, size);
+	if (!mgr)
+		return;
+	server.cursor_mgr = mgr;
+	if (theme)
+		setenv("XCURSOR_THEME", theme, true);
+	char num[16];
+	snprintf(num, sizeof(num), "%d", size);
+	setenv("XCURSOR_SIZE", num, true);
+	/* The pointer as it was, in the new theme; then the old one can go */
+	if (server.cursor_name[0])
+		wlr_cursor_set_xcursor(server.cursor, mgr, server.cursor_name);
+	xwayland_update_cursor();
+	if (old)
+		wlr_xcursor_manager_destroy(old);
+	/* D-Bus started apps (and portals) hear about it too, in a real session */
+	if (old && server.session)
+		spawn("dbus-update-activation-environment --systemd XCURSOR_THEME XCURSOR_SIZE");
+	wlr_log(WLR_INFO, "cursor theme %s, size %d", theme ? theme : "(default)", size);
+}
+
 void cursor_init(void) {
 	server.cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(server.cursor, server.output_layout);
 
 	const char *theme = getenv("XCURSOR_THEME");
 	const char *size_env = getenv("XCURSOR_SIZE");
-	int size = size_env ? atoi(size_env) : 24;
-	server.cursor_mgr = wlr_xcursor_manager_create(theme, size > 0 ? size : 24);
+	if (theme)
+		snprintf(env_theme, sizeof(env_theme), "%s", theme);
+	if (size_env && atoi(size_env) > 0)
+		env_size = atoi(size_env);
+	/* The config, loaded next, may pick another: cursor_theme_apply */
+	server.cursor_mgr = wlr_xcursor_manager_create(theme, env_size);
 
 	server.cursor_mode = CURSOR_PASSTHROUGH;
 	server.cursor_motion.notify = cursor_motion;
@@ -700,16 +748,19 @@ static void request_cursor(struct wl_listener *listener, void *data) {
 	struct wlr_seat_pointer_request_set_cursor_event *event = data;
 	if (server.cursor_mode == CURSOR_PASSTHROUGH &&
 			event->seat_client == server.seat->pointer_state.focused_client)
+	{
+		/* The client draws its own: nothing of ours to redraw on a theme change */
+		server.cursor_name[0] = '\0';
 		wlr_cursor_set_surface(server.cursor, event->surface,
 			event->hotspot_x, event->hotspot_y);
+	}
 }
 
 static void request_cursor_shape(struct wl_listener *listener, void *data) {
 	struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
 	if (server.cursor_mode == CURSOR_PASSTHROUGH &&
 			event->seat_client == server.seat->pointer_state.focused_client)
-		wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr,
-			wlr_cursor_shape_v1_name(event->shape));
+		cursor_set_named(wlr_cursor_shape_v1_name(event->shape));
 }
 
 static void pointer_focus_change(struct wl_listener *listener, void *data) {

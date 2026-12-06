@@ -263,7 +263,7 @@ static void open_overview(void) {
 	wl_event_source_timer_update(ov.timer, REFRESH_MS);
 	/* Nobody else gets the pointer while it's up */
 	wlr_seat_pointer_clear_focus(server.seat);
-	wlr_cursor_set_xcursor(server.cursor, server.cursor_mgr, "default");
+	cursor_set_named("default");
 	wlr_output_schedule_frame(o->wlr_output);
 }
 

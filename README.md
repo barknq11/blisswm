@@ -375,6 +375,7 @@ rule title "Steam*"  { workspace 5 }
 | Section | Settings |
 |---|---|
 | `theme NAME` | everforest (the default) or any theme listed under Themes, or your own |
+| `cursor NAME [SIZE]` | The pointer's theme and size (24 by default), for blisswm and the apps it starts; the picker's cursor page writes it. Without it, `XCURSOR_THEME` or the system default |
 | `general { }` | `layout` (master or dwindle), `border`, `gaps_inner`, `gaps_outer`, `master_ratio`, `master_count`, `focus_follows_mouse`, `allow_tearing`, `blur`, `blur_radius`, `blur_passes`, `shadows`, `shadow_blur`, `shadow_color`, `animations`, `animation_duration`, `restore_session`, `theme_apps`, `dim_inactive`, `opacity`, `inactive_opacity`, `nightlight_temperature` |
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
@@ -474,6 +475,23 @@ file's first comment line.
 switches live. It lasts until you change the `theme` line
 in the config or restart.
 
+### Cursors
+
+Tab in the picker (or `blisstheme cursor`) turns to the cursor page: every
+cursor theme installed (`~/.icons`, `~/.local/share/icons`,
+`/usr/share/icons`), each tile showing its arrow, hand, text beam and busy
+cursor. Enter or a click puts it on at once and writes `cursor NAME SIZE`
+into the config; `-` and `+` change the size. The pointer changes straight
+away, and so does every app that lets blisswm draw its cursor (most do now).
+The picker also tells the rest: GTK through gsettings, KDE through
+`kcminputrc`, and X11 apps through `~/.icons/default` (only when that isn't a
+real theme of yours). Apps that draw their own cursor pick it up when they
+next start.
+
+`blissctl cursor save NAME [SIZE]` does the same for blisswm from a script;
+`blissctl cursor NAME [SIZE]` switches until the config changes, and
+`blissctl get cursor` says what's on.
+
 ### The theme in your apps
 
 The theme reaches your apps too, not only the borders and the suite. At login
@@ -528,8 +546,9 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 | `dpms on\|off\|toggle` | Turn the monitors off or on (any key or mouse movement also wakes them) |
 | `session save` | Write down the open windows now, as a logout does (see Sessions) |
 | `theme NAME`, `theme save NAME` | Switch theme until the config changes; `save` also writes it into the config |
+| `cursor NAME [SIZE]`, `cursor save NAME [SIZE]` | Switch the cursor theme the same way |
 | `reload`, `quit` | |
-| `get windows\|focused\|workspaces\|outputs\|keyboard\|theme\|themes\|version` | Query state as JSON (`themes`: every theme the picker can show) |
+| `get windows\|focused\|workspaces\|outputs\|keyboard\|theme\|themes\|cursor\|version` | Query state as JSON (`themes`: every theme the picker can show) |
 
 ```
 blissctl workspace 3

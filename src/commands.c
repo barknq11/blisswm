@@ -504,6 +504,35 @@ static bool cmd_theme(struct cmd_ctx *ctx) {
 	return true;
 }
 
+/* cursor [save] NAME [SIZE]: the pointer's theme; save writes it into the
+ * config so it stays (and the config's `cursor` line then applies it) */
+static bool cmd_cursor(struct cmd_ctx *ctx) {
+	bool save = ctx->argc >= 2 && !strcmp(ctx->argv[1], "save");
+	int first = save ? 2 : 1;
+	if (ctx->argc < first + 1 || ctx->argc > first + 2)
+		return fail(ctx, "cursor wants a theme name and optionally a size, after save to keep it", NULL);
+	const char *name = ctx->argv[first];
+	int size = ctx->argc == first + 2 ? atoi(ctx->argv[first + 1]) : 0;
+	if (ctx->argc == first + 2 && (size < 8 || size > 256))
+		return fail(ctx, "cursor size wants 8 to 256", NULL);
+	if (save) {
+		char *err = NULL;
+		if (!config_save_cursor(name, size, &err)) {
+			sb_puts(ctx->error, err);
+			free(err);
+			return false;
+		}
+		return true;
+	}
+	/* Just for now: until the config is reloaded */
+	free(config.cursor_theme);
+	config.cursor_theme = xstrdup(name);
+	if (size)
+		config.cursor_size = size;
+	cursor_theme_apply();
+	return true;
+}
+
 /* Monitors off or on, for idle daemons and keybinds */
 static bool cmd_dpms(struct cmd_ctx *ctx) {
 	const char *a = ctx->argc == 2 ? ctx->argv[1] : "";
@@ -725,6 +754,10 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 			first = false;
 		}
 		sb_puts(sb, "]");
+	} else if (!strcmp(what, "cursor")) {
+		sb_puts(sb, "{\"theme\":");
+		sb_json_str(sb, server.cursor_mgr ? server.cursor_mgr->name : NULL);
+		sb_printf(sb, ",\"size\":%u}", server.cursor_mgr ? server.cursor_mgr->size : 24);
 	} else if (!strcmp(what, "theme")) {
 		/* What the suite tools read to match the compositor */
 		struct bliss_theme *th = &config.theme;
@@ -746,7 +779,7 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		sb_json_str(sb, config_path());
 		sb_puts(sb, "}");
 	} else {
-		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme, themes or version",
+		return fail(ctx, "get wants windows, focused, workspaces, outputs, keyboard, theme, themes, cursor or version",
 			NULL);
 	}
 	return true;
@@ -788,6 +821,7 @@ static const struct {
 	{"move_to_workspace", cmd_move_to_workspace},
 	{"reload", cmd_reload},
 	{"theme", cmd_theme},
+	{"cursor", cmd_cursor},
 	{"quit", cmd_quit},
 	{"get", cmd_get},
 };

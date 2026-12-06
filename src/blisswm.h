@@ -220,6 +220,8 @@ struct bliss_server {
 
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
+	char cursor_name[64]; /* the named cursor showing, "" while a client draws its own */
+	bool xwayland_up; /* ready: it can take a cursor */
 	enum cursor_mode cursor_mode;
 	struct bliss_toplevel *grabbed;
 	double grab_x, grab_y;
@@ -334,6 +336,8 @@ struct bliss_config {
 	int animation_ms;
 
 	char *theme_name;
+	char *cursor_theme; /* `cursor NAME SIZE`; NULL: XCURSOR_THEME, or the default */
+	int cursor_size;
 	struct bliss_theme theme;
 	/* Resolved from the theme, then the colors block */
 	float background[4], border_active[4], border_inactive[4];
@@ -386,6 +390,7 @@ bool config_reload(char **err);
 bool config_set_theme(const char *name, char **err);
 const char *config_path(void);
 bool config_save_theme(const char *name, char **err);
+bool config_save_cursor(const char *name, int size, char **err);
 const char *config_theme_path(void);
 void config_theme_apps_start(void);
 void config_list_themes(struct strbuf *sb);
@@ -459,6 +464,7 @@ bool toplevel_covers_output(struct bliss_toplevel *t, int width, int height);
 
 /* xwayland.c */
 void xwayland_init(void);
+void xwayland_update_cursor(void);
 void xwayland_finish(void);
 
 /* protocols.c: constraints, idle, activation, foreign-toplevel, lock, tearing */
@@ -491,6 +497,8 @@ int keyboard_layout_active(void);
 const char *keyboard_layout_name(int i);
 void keyboard_layout_set(int i);
 void cursor_init(void);
+void cursor_set_named(const char *name);
+void cursor_theme_apply(void);
 void seat_init(void);
 struct bliss_toplevel *toplevel_at(double lx, double ly,
 		struct wlr_surface **surface, double *sx, double *sy);

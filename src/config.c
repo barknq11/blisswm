@@ -333,6 +333,21 @@ static bool parse_string(struct node *n, char **out, char **err) {
 	return true;
 }
 
+/* cursor NAME [SIZE]: the pointer's theme, for blisswm and the apps */
+static bool parse_cursor(struct bliss_config *c, struct node *n, char **err) {
+	if (n->nargs < 2 || n->nargs > 3)
+		return parse_error(err, n->line, "cursor wants a theme name, and optionally a size");
+	free(c->cursor_theme);
+	c->cursor_theme = xstrdup(n->args[1]);
+	if (n->nargs == 3) {
+		int size = atoi(n->args[2]);
+		if (size < 8 || size > 256)
+			return parse_error(err, n->line, "cursor size wants 8 to 256, not '%s'", n->args[2]);
+		c->cursor_size = size;
+	}
+	return true;
+}
+
 static bool unknown(struct node *n, const char *where, char **err) {
 	return parse_error(err, n->line, "unknown %s '%s'", where, n->args[0]);
 }
@@ -450,6 +465,7 @@ struct parsed_colors {
 
 static void config_free(struct bliss_config *c) {
 	free(c->theme_name);
+	free(c->cursor_theme);
 	free(c->keyboard.layout);
 	free(c->keyboard.variant);
 	free(c->keyboard.options);
@@ -892,6 +908,8 @@ static bool parse_config(struct bliss_config *c, const char *src, struct parsed_
 		const char *k = n->args[0];
 		if (!strcmp(k, "theme"))
 			ok = parse_string(n, &c->theme_name, err);
+		else if (!strcmp(k, "cursor"))
+			ok = parse_cursor(c, n, err);
 		else if (!strcmp(k, "general"))
 			ok = want_block(n, err) && parse_general(c, n, err);
 		else if (!strcmp(k, "colors") || !strcmp(k, "colours"))
@@ -1087,6 +1105,7 @@ static void config_apply(struct bliss_config *next, char *next_theme_path) {
 	input_apply_config();
 	outputs_apply_config();
 	arrange_all();
+	cursor_theme_apply();
 	theme_apps_changed();
 }
 
@@ -1137,26 +1156,15 @@ bool config_set_theme(const char *name, char **err) {
 /* The picker's choice, for good: the config's `theme` line becomes NAME
  * (added at the top if there's none). Without a config file yet, it starts
  * from the built-in one, so your binds don't go missing. Saving reloads. */
-bool config_save_theme(const char *name, char **err) {
-	struct bliss_theme probe;
-	char *probe_path = NULL;
-	if (strchr(name, '/') || strchr(name, '\n') || strchr(name, ' ') ||
-			!load_theme(name, &probe, &probe_path, err)) {
-		if (!*err) {
-			struct strbuf sb = {0};
-			sb_printf(&sb, "theme '%s' not found", name);
-			*err = sb.data;
-		}
-		return false;
-	}
-	free(probe_path);
-
+/* Write `key value` into the config file as its first top-level `key` line,
+ * or a new one at the top. The reload that follows is the caller's. */
+static bool save_top_line(const char *key, const char *value, char **err) {
 	char *src = NULL;
 	if (access(conf_path, F_OK) == 0 && !(src = read_file(conf_path, err)))
 		return false;
 	const char *in = src ? src : default_config;
 
-	/* Replace the first top-level `theme` line, keeping its indent and any
+	/* Replace the first top-level `key` line, keeping its indent and any
 	 * comment after it */
 	struct strbuf out = {0};
 	bool replaced = false;
@@ -1167,11 +1175,12 @@ bool config_save_theme(const char *name, char **err) {
 		const char *p = line;
 		while (p < line + len && (*p == ' ' || *p == '\t'))
 			p++;
-		bool is_theme = !replaced && depth == 0 && !strncmp(p, "theme", 5) &&
-			(p[5] == ' ' || p[5] == '\t');
-		if (is_theme) {
+		size_t klen = strlen(key);
+		bool is_key = !replaced && depth == 0 && !strncmp(p, key, klen) &&
+			(p[klen] == ' ' || p[klen] == '\t');
+		if (is_key) {
 			const char *hash = memchr(p, '#', line + len - p);
-			sb_printf(&out, "%.*stheme %s", (int)(p - line), line, name);
+			sb_printf(&out, "%.*s%s %s", (int)(p - line), line, key, value);
 			if (hash)
 				sb_printf(&out, " %.*s", (int)(line + len - hash - (end ? 1 : 0)), hash);
 			sb_puts(&out, "\n");
@@ -1179,14 +1188,14 @@ bool config_save_theme(const char *name, char **err) {
 		} else {
 			sb_printf(&out, "%.*s", (int)len, line);
 		}
-		/* Track blocks so a `theme` inside one is never touched */
+		/* Track blocks so a `key` inside one is never touched */
 		for (const char *q = line; q < line + len && *q != '#'; q++)
 			depth += *q == '{' ? 1 : *q == '}' ? -1 : 0;
 		line += len;
 	}
 	if (!replaced) {
 		struct strbuf top = {0};
-		sb_printf(&top, "theme %s\n%s", name, out.data ? out.data : "");
+		sb_printf(&top, "%s %s\n%s", key, value, out.data ? out.data : "");
 		sb_free(&out);
 		out = top;
 	}
@@ -1210,13 +1219,71 @@ bool config_save_theme(const char *name, char **err) {
 	free(tmp_path);
 	sb_free(&out);
 	free(src);
-	if (!ok)
+	return ok;
+}
+
+bool config_save_theme(const char *name, char **err) {
+	struct bliss_theme probe;
+	char *probe_path = NULL;
+	if (strchr(name, '/') || strchr(name, '\n') || strchr(name, ' ') ||
+			!load_theme(name, &probe, &probe_path, err)) {
+		if (!*err) {
+			struct strbuf sb = {0};
+			sb_printf(&sb, "theme '%s' not found", name);
+			*err = sb.data;
+		}
+		return false;
+	}
+	free(probe_path);
+
+	if (!save_top_line("theme", name, err))
 		return false;
 	/* Now the config says it; a live override would only get in the way */
 	free(theme_override);
 	free(theme_override_base);
 	theme_override = theme_override_base = NULL;
 	return config_reload(err);
+}
+
+/* Is there a cursor theme called `name` where Xcursor looks? */
+static bool cursor_theme_exists(const char *name) {
+	const char *home = getenv("HOME"), *data = getenv("XDG_DATA_HOME");
+	const char *dirs = getenv("XDG_DATA_DIRS");
+	char path[PATH_MAX];
+	if (home) {
+		snprintf(path, sizeof(path), "%s/.icons/%s/cursors", home, name);
+		if (access(path, F_OK) == 0)
+			return true;
+		snprintf(path, sizeof(path), "%s/%s/icons/%s/cursors",
+			data && *data ? data : home, data && *data ? "" : ".local/share", name);
+		if (access(path, F_OK) == 0)
+			return true;
+	}
+	char *copy = xstrdup(dirs && *dirs ? dirs : "/usr/local/share:/usr/share");
+	bool found = false;
+	for (char *save = NULL, *d = strtok_r(copy, ":", &save); d && !found;
+			d = strtok_r(NULL, ":", &save)) {
+		snprintf(path, sizeof(path), "%s/icons/%s/cursors", d, name);
+		found = access(path, F_OK) == 0;
+	}
+	free(copy);
+	return found;
+}
+
+/* `cursor save NAME [SIZE]`: into the config, so it stays, and on now */
+bool config_save_cursor(const char *name, int size, char **err) {
+	if (strchr(name, '/') || strchr(name, '\n') || strchr(name, ' ') || !cursor_theme_exists(name)) {
+		struct strbuf sb = {0};
+		sb_printf(&sb, "cursor theme '%s' not found", name);
+		*err = sb.data;
+		return false;
+	}
+	char value[160];
+	if (size > 0)
+		snprintf(value, sizeof(value), "%s %d", name, size);
+	else
+		snprintf(value, sizeof(value), "%s", name);
+	return save_top_line("cursor", value, err) && config_reload(err);
 }
 
 /* Every theme there is, for the picker: the user's first, so one of yours

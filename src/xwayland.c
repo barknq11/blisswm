@@ -215,13 +215,20 @@ static void new_x11_surface(struct wl_listener *listener, void *data) {
 	wl_signal_add(&x->events.set_class, &t->set_app_id);
 }
 
-static void xwayland_ready(struct wl_listener *listener, void *data) {
-	wlr_xwayland_set_seat(server.xwayland, server.seat);
-	/* X clients draw this cursor over their windows until they set one */
+/* X clients draw this cursor over their windows until they set one */
+void xwayland_update_cursor(void) {
+	if (!server.xwayland || !server.xwayland->server || !server.xwayland_up)
+		return;
 	struct wlr_xcursor *xc = wlr_xcursor_manager_get_xcursor(server.cursor_mgr, "default", 1);
 	if (xc)
 		wlr_xwayland_set_cursor(server.xwayland, wlr_xcursor_image_get_buffer(xc->images[0]),
 			xc->images[0]->hotspot_x, xc->images[0]->hotspot_y);
+}
+
+static void xwayland_ready(struct wl_listener *listener, void *data) {
+	wlr_xwayland_set_seat(server.xwayland, server.seat);
+	server.xwayland_up = true;
+	xwayland_update_cursor();
 	wlr_log(WLR_INFO, "xwayland ready on DISPLAY=%s", server.xwayland->display_name);
 }
 
