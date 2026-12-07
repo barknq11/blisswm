@@ -356,6 +356,7 @@ int main(int argc, char *argv[]) {
 	config_run_execs();
 	config_theme_apps_start();
 	session_restore();
+	firstrun_welcome();
 	if (startup_cmd)
 		spawn(startup_cmd);
 

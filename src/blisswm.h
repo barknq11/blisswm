@@ -421,6 +421,13 @@ void ipc_event_reload(bool ok, const char *error);
 
 /* main.c */
 pid_t spawn(const char *cmd);
+/* spawn, but a missing terminal opens one that's installed, and any other
+ * missing program says so in a notification: false when nothing ran */
+bool spawn_command(const char *cmd);
+/* Tell (a notification) and return true if cmd's program isn't installed */
+bool command_missing(const char *cmd);
+/* One welcome note on the first login, with the keys that matter */
+void firstrun_welcome(void);
 
 /* nightlight.c: a warmer screen at night */
 bool nightlight_on(void);

@@ -120,7 +120,10 @@ bool scratchpad_toggle(const char *name, const char *cmd) {
 		return true;
 	}
 
-	/* Not open yet: start it, unless it's already on its way */
+	/* Not open yet: start it, unless it's already on its way, or isn't
+	 * installed (that gets a notification) */
+	if (command_missing(cmd))
+		return true;
 	int slot = -1;
 	for (int i = 0; i < MAX_PENDING; i++) {
 		if (pending[i].name[0] && now() - pending[i].started >= PENDING_SECONDS)

@@ -143,7 +143,8 @@ static bool parse_workspace(struct cmd_ctx *ctx, const char *s, int *ws) {
 static bool cmd_spawn(struct cmd_ctx *ctx) {
 	if (!*ctx->rest)
 		return fail(ctx, "spawn wants a command", NULL);
-	spawn(ctx->rest);
+	if (!spawn_command(ctx->rest))
+		return true; /* it said why in a notification */
 	habits_launched(); /* its window is yours: follow it if a habit moves it */
 	return true;
 }

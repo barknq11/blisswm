@@ -21,7 +21,10 @@ On Ubuntu, Debian testing or another distro, build from source (below): the
 
 They bundle wlroots 0.20 and SceneFX 0.5 (in `/usr/lib/blisswm`, seen only by
 blisswm's programs) and the bar's two fonts, so nothing else has to be built.
-Log out, pick **blisswm** on the login screen, and you're in.
+Log out, pick **blisswm** on the login screen, and you're in. The first login
+shows one note with the keys to start with (every shortcut, your apps,
+Settings). Mod+Return opens Alacritty, or whichever terminal you have if it
+isn't installed.
 
 The recipes are in [packaging/](packaging): a `PKGBUILD`, an RPM spec and a
 `.deb` script, all around `packaging/build.sh`. Each has a `ci.sh` that builds
@@ -687,7 +690,7 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 
 | Command | |
 |---|---|
-| `spawn CMD` | Run a shell command |
+| `spawn CMD` | Run a shell command. If its program isn't installed, a notification says so; a bare terminal name (`spawn alacritty`) opens `xdg-terminal-exec` or another installed terminal instead |
 | `switcher next\|prev` | Alt+Tab: step through every window on every workspace, most recent first, while the modifier is held; letting go switches, going to the window's workspace if it's on another. A quick tap swaps to the previous window without drawing anything; held, a row of live pictures shows which one is picked. Escape cancels, arrows, Return, the mouse wheel and a click on a picture work too, and ` steps back (handy when Alt+Shift switches keyboard layouts, which keeps Alt+Shift+Tab from ever arriving) |
 | `nightlight [on\|off\|toggle]` | Warm the screen to `nightlight_temperature` (4000K) through the monitor's gamma ramp; toggles with no argument. The bar shows a brief note, nothing stays on screen |
 | `scratchpad NAME CMD` | Show or hide the drop-down NAME, starting CMD the first time. It slides down from the top onto the workspace you're on; you can move or resize it and it keeps that. The window is recognised by its process, or by an app_id equal to NAME |
