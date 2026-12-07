@@ -122,8 +122,8 @@ windows cover them, and launchers keep the keyboard until they close.
 dwindle` is Hyprland's default: every new window splits the focused one in
 two, side by side if it's wider than tall, else top and bottom, and closing a
 window gives its half back. `togglesplit` fixes a split the other way.
-Super+right-drag moves the nearest split each way; `resize` grows a window by
-pixels.
+Mod+right-drag moves the nearest split each way; `resize` grows a window by
+pixels, and Mod+h / Mod+l (`master_ratio`) grow or shrink the focused split.
 
 A window alone on its workspace fills it, with no gaps and no border; they
 come back with a second window, when there's something to separate.
@@ -135,12 +135,13 @@ window on screen also keeps idle tools (hypridle, swayidle) from dimming or
 locking, whether or not the game asks.
 
 Keyboard layouts: `layout us,ara` with `options grp:alt_shift_toggle` gives
-two layouts switched with Alt+Shift. Binds always match the first layout, so
+two layouts switched with Alt+Shift (Alt+Shift+Tab then never arrives; ` steps
+back in the switcher). Binds always match the first layout, so
 they keep working whichever one is active.
 
 ## Overview
 
-Super+Tab (the `overview` command) shows every workspace with windows on it,
+Mod+Tab (the `overview` command) shows every workspace with windows on it,
 plus the one you're on and a free one, as a grid of pictures of their windows
 over the wallpaper. The pictures refresh ten times a second, so videos keep
 moving.
@@ -148,7 +149,7 @@ moving.
 - Click a workspace to go there, or a window to go to it
 - Drag a window onto another workspace to move it there (the free one too)
 - Arrows and Enter pick a workspace, 1-9 and 0 jump straight to one
-- Escape, Super+Tab, right-click or a click outside the grid closes it
+- Escape, Mod+Tab, right-click or a click outside the grid closes it
 
 ## Animations and shadows
 
@@ -512,7 +513,7 @@ rule title "Steam*"  { workspace 5 }
 | `colors { }` | `background`, `border_active`, `border_inactive` (override the theme) |
 | `input { keyboard { } }` | `layout`, `variant`, `options`, `model`, `repeat_rate`, `repeat_delay` |
 | `input { pointer { } }` | `accel_profile` (flat, adaptive, default), `speed`, `natural_scroll`, `tap` |
-| `bind KEYS COMMAND` | Modifiers: `Mod`, `Super`, `Alt`, `Ctrl`, `Shift`. `1..9` makes a range, `$n` is the key |
+| `bind KEYS COMMAND` | Modifiers: `Mod`, `Super`, `Alt`, `Ctrl`, `Shift`. `1..9` makes a range, `$n` is the key. The same keys bound twice: the later line wins (the log says so) |
 | `rule app_id\|title PATTERN { }` | `float`, `fullscreen`, `workspace`, `tearing`. Patterns are shell globs |
 | `output NAME { }` | `mode`, `position`, `scale`, `transform`, `adaptive_sync`. `*` is every output |
 | `exec COMMAND` | Run once at startup, and again if it crashes |
@@ -692,7 +693,7 @@ Binds and `blissctl` use the same commands, so anything you can bind you can scr
 | `scratchpad NAME CMD` | Show or hide the drop-down NAME, starting CMD the first time. It slides down from the top onto the workspace you're on; you can move or resize it and it keeps that. The window is recognised by its process, or by an app_id equal to NAME |
 | `close` | Close the focused window |
 | `focus DIR`, `swap DIR`, `zoom` | Move focus, swap windows, swap with master. DIR is `next`, `prev` (tiling order) or `left`, `right`, `up`, `down` (on screen) |
-| `master_ratio +0.05\|-0.05\|0.6` | Adjust or set the master area |
+| `master_ratio +0.05\|-0.05\|0.6` | Adjust or set the master area; in dwindle, +/- grows or shrinks the focused split sideways |
 | `master_count +1\|-1\|2` | Adjust or set how many windows share the master area |
 | `layout master\|dwindle\|toggle` | Switch layouts live |
 | `togglesplit` | Dwindle: flip the focused window's split between side by side and stacked |
@@ -739,13 +740,15 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 | Mod+Alt+r / Mod+Alt+m | Start or stop recording the screen / mic in the recording on or off |
 | Alt+Tab / Alt+Shift+Tab | Switch windows, across workspaces |
 | Mod+d | Launcher |
+| Mod+Escape | Power menu |
+| Mod+v | Clipboard history |
 | Mod+q | Close window |
 | Mod+j / Mod+k | Focus next / previous |
 | Mod+Shift+j / Mod+Shift+k | Swap with next / previous |
 | Mod+Shift+Return | Swap with master |
-| Mod+h / Mod+l | Shrink / grow master area |
+| Mod+h / Mod+l | Shrink / grow master area (dwindle: the focused split) |
 | Mod+i / Mod+o | More / fewer master windows |
-| Mod+space, Mod+Shift+space | Toggle floating |
+| Mod+space | Toggle floating |
 | Mod+f | Toggle fullscreen |
 | Mod+1..9 | Switch workspace |
 | Mod+wheel | Next / previous workspace |
@@ -753,6 +756,10 @@ a command line, read one JSON line back (`{"ok":true,"result":...}` or
 | Mod+drag left | Tiled: drag to another slot (windows trade places as you go). Floating: move |
 | Mod+drag right | Tiled: drag the master/stack split. Floating: resize |
 | Mod+Tab | Overview |
+| Mod+n / Mod+Shift+n | Do not disturb / bring back the last notification |
+| Mod+w / Mod+Shift+w | Wallpaper picker / random wallpaper |
+| Mod+Shift+t | Theme picker |
+| Print / Shift+Print / Mod+Print | Screenshot a region / the screen / the window |
 | Mod+Shift+r | Reload config |
 | Mod+Shift+e | Quit |
 | Ctrl+Alt+F1..F12 | Switch VT |

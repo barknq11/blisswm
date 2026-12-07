@@ -698,14 +698,33 @@ static bool parse_mods(const char *name, uint32_t *mods, bool *mod) {
 	return true;
 }
 
+/* The modifiers a bind wants once Mod is known: Super, or Alt nested */
+static uint32_t bind_mods(const struct bliss_bind *b) {
+	uint32_t modkey = server.modkey ? server.modkey : WLR_MODIFIER_LOGO;
+	return b->mods | (b->mod ? modkey : 0);
+}
+
 static void add_bind(struct bliss_config *c, uint32_t mods, bool mod,
-		xkb_keysym_t sym, char *command) {
+		xkb_keysym_t sym, char *command, int line) {
+	struct bliss_bind new = {
+		.mods = mods, .mod = mod, .sym = xkb_keysym_to_lower(sym),
+		.command = command, .line = line,
+	};
+	/* The same keys twice: the later line wins, as if the first were gone */
+	for (size_t i = 0; i < c->nbinds; i++) {
+		struct bliss_bind *old = &c->binds[i];
+		if (old->sym == new.sym && bind_mods(old) == bind_mods(&new)) {
+			char name[64];
+			xkb_keysym_get_name(new.sym, name, sizeof(name));
+			wlr_log(WLR_ERROR, "config line %d binds %s again (line %d had it "
+				"for '%s'); line %d wins", line, name, old->line, old->command, line);
+			old->sym = XKB_KEY_NoSymbol;
+		}
+	}
 	c->binds = realloc(c->binds, (c->nbinds + 1) * sizeof(*c->binds));
 	if (!c->binds)
 		abort();
-	c->binds[c->nbinds++] = (struct bliss_bind){
-		.mods = mods, .mod = mod, .sym = xkb_keysym_to_lower(sym), .command = command,
-	};
+	c->binds[c->nbinds++] = new;
 }
 
 static char *replace_n(const char *s, char key) {
@@ -760,7 +779,7 @@ static bool parse_bind(struct bliss_config *c, const char *src, struct node *n, 
 				ok = parse_error(err, n->line, "unknown key '%s'", name);
 				break;
 			}
-			add_bind(c, mods, mod, sym, replace_n(cmd, k));
+			add_bind(c, mods, mod, sym, replace_n(cmd, k), n->line);
 		}
 		if (ok && c->nbinds > first)
 			c->binds[first].line_command = xstrdup(cmd);
@@ -771,7 +790,7 @@ static bool parse_bind(struct bliss_config *c, const char *src, struct node *n, 
 			ok = parse_error(err, n->line, "unknown key '%s'", key);
 			free(cmd);
 		} else {
-			add_bind(c, mods, mod, sym, cmd);
+			add_bind(c, mods, mod, sym, cmd, n->line);
 		}
 	}
 	free(keys);
@@ -1517,7 +1536,8 @@ void config_json(struct strbuf *sb) {
 	/* The terminal: what Mod+Return spawns */
 	const char *term = "";
 	for (size_t i = 0; i < c->nbinds; i++)
-		if (c->binds[i].keys && !strcasecmp(c->binds[i].keys, "Mod+Return") &&
+		if (c->binds[i].keys && c->binds[i].sym != XKB_KEY_NoSymbol &&
+				!strcasecmp(c->binds[i].keys, "Mod+Return") &&
 				!strncmp(c->binds[i].command, "spawn ", 6))
 			term = c->binds[i].command + 6;
 	sb_json_str(sb, term);

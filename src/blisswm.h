@@ -274,7 +274,8 @@ struct bliss_server {
 struct bliss_bind {
 	uint32_t mods;
 	bool mod; /* includes the Mod key (Super, or Alt when nested) */
-	xkb_keysym_t sym;
+	xkb_keysym_t sym; /* NoSymbol: a later line binds the same keys */
+	int line;
 	char *command;
 	/* As written in the config, for the cheat sheet: on the first bind of a
 	 * line only (a 1..9 range makes several), the rest NULL */

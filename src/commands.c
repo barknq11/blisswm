@@ -396,6 +396,16 @@ static bool cmd_master_ratio(struct cmd_ctx *ctx) {
 	double v;
 	if (!o || !parse_adjust(ctx, o->mfact, &v))
 		return o == NULL;
+	/* Dwindle has no master: grow or shrink the focused window's split
+	 * sideways instead, so the same keys still do something */
+	if (config.layout == LAYOUT_DWINDLE) {
+		struct bliss_toplevel *t = focused_toplevel();
+		if (t && !t->floating && !t->fullscreen && t->output == o) {
+			dwindle_resize(t, (int)((v - o->mfact) * o->usable.width), 0);
+			arrange(o);
+		}
+		return true;
+	}
 	if (v < 0.1 || v > 0.9)
 		return true; /* clamp silently at the edges, like holding the key */
 	o->mfact = v;
@@ -825,7 +835,8 @@ static bool cmd_get(struct cmd_ctx *ctx) {
 		bool first = true;
 		for (size_t i = 0; i < config.nbinds; i++) {
 			struct bliss_bind *b = &config.binds[i];
-			if (!b->keys)
+			/* A single key a later line took over isn't bound any more */
+			if (!b->keys || (!b->line_command && b->sym == XKB_KEY_NoSymbol))
 				continue;
 			sb_printf(sb, "%s{\"keys\":", first ? "" : ",");
 			sb_json_str(sb, b->keys);
