@@ -25,8 +25,8 @@ Log out, pick **blisswm** on the login screen, and you're in.
 
 The recipes are in [packaging/](packaging): a `PKGBUILD`, an RPM spec and a
 `.deb` script, all around `packaging/build.sh`. Each has a `ci.sh` that builds
-its package in a container of that distro; `packaging/release.yml` is a GitHub
-Actions workflow that does all of them on a `v*` tag and makes the release.
+its package in a container of that distro; the GitHub
+Actions workflow in `.github/workflows/release.yml` does all of them on a `v*` tag and makes the release.
 
 ### From source
 
